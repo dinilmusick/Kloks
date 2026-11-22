@@ -103,6 +103,9 @@ describe('central Google Drive broker intent and replay contract', () => {
       state: req.state, nonceCookie: req.nonce, callbackOrigin: BROKER,
     }, store.query, luth());
     expect(verified.userId).toBe('luth-user-a');
+    expect(verified.sessionId).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(verified.sessionId).not.toBe('session-a');
+    expect(atob(req.state.split('.')[0].replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(req.state.split('.')[0].length / 4) * 4, '='))).not.toContain('session-a');
     expect(verified.returnTo).toBe(CLIENT_A);
     expect(verified.callbackOrigin).toBe(BROKER);
     expect(store.intents.size).toBe(1);
