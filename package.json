@@ -297,6 +297,11 @@
       "import": "./packages/audio-midi/dist/services/index.js",
       "default": "./packages/audio-midi/dist/services/index.js"
     },
+    "./backend/storage-broker": {
+      "types": "./packages/backend/dist/storage-broker.d.ts",
+      "import": "./packages/backend/dist/storage-broker.js",
+      "default": "./packages/backend/dist/storage-broker.js"
+    },
     "./backend/storage-workspace": {
       "types": "./packages/backend/dist/storage-workspace.d.ts",
       "import": "./packages/backend/dist/storage-workspace.js",
