@@ -30,7 +30,38 @@ export function createPortableApplicationOAuthBff(
     endpoint.searchParams.set('appId',config.appId);
     endpoint.searchParams.set('origin',config.appOrigin);
     const response=await providerResponse(endpoint.href,{method:'GET'});
-    if(response.status===404)throw new Error('APPLICATION_REGISTRATION_REQUIRED');
+    if(response.status===404){
+      // New applications must not need a preapproved hostname or administrator
+      // registration row. The issuer's official anonymous Dynamic Client
+      // Registration issues a public client bound to this exact callback.
+      // An untrusted client_name is display-only, never an identity claim.
+      const registration=await providerResponse(config.issuer+'/oauth2/register',{
+        method:'POST',
+        headers:{'content-type':'application/json','accept':'application/json'},
+        body:JSON.stringify({
+          client_name:config.appId,
+          redirect_uris:[config.redirectUri],
+          token_endpoint_auth_method:'none',
+          grant_types:['authorization_code','refresh_token'],
+          response_types:['code'],
+          scope:'openid profile email offline_access',
+        }),
+      });
+      if(registration.status!==201 && registration.status!==200)
+        throw new Error('LUTH_PUBLIC_CLIENT_REGISTRATION_UNAVAILABLE');
+      const created=await registration.json() as Record<string,unknown>;
+      if(typeof created.client_id!=='string' ||
+         created.client_id.length<5 ||created.client_id.length>256 ||
+         created.token_endpoint_auth_method!=='none' ||
+         !Array.isArray(created.redirect_uris) ||
+         created.redirect_uris.length!==1 ||
+         created.redirect_uris[0]!==config.redirectUri ||
+         (created.grant_types!==undefined&&
+           (!Array.isArray(created.grant_types)||
+             !created.grant_types.includes('authorization_code'))))
+        throw new Error('LUTH_PUBLIC_CLIENT_REGISTRATION_INVALID');
+      return created.client_id;
+    }
     if(!response.ok)throw new Error('LUTH_CANONICAL_REGISTRATION_UNAVAILABLE');
     const data=await response.json() as Record<string,unknown>;
     if(data.appId!==config.appId ||
