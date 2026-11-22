@@ -58,6 +58,7 @@ function fixture(publicClient = false) {
     }),
   };
   let available = true;
+  let emailContinuation: 'callback' | 'consent' | 'external' = 'callback';
   const transport = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     if (!available) throw new Error('Luth service offline');
     const path = new URL(String(input)).pathname;
@@ -96,6 +97,35 @@ function fixture(publicClient = false) {
       }
       return Response.json({ error: 'invalid_token' }, { status: 401 });
     }
+    if (path === '/api/auth/oauth2/authorize') {
+      const authorized = new URL(String(input));
+      const signed = new URLSearchParams(authorized.search);
+      for (const key of [...new Set([...signed.keys()])]) signed.append('ba_param', key);
+      signed.set('sig', 'signed-by-luth-in-real-provider');
+      return new Response(null, {
+        status: 302,
+        headers: { location: 'https://luth.example.test/?' + signed.toString() },
+      });
+    }
+    if (path === '/api/auth/sign-in/email' || path === '/api/auth/sign-up/email') {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      const signed = new URLSearchParams(String(body.oauth_query || ''));
+      if (body.email !== 'person@example.test' || body.password === 'wrong' ||
+          signed.get('client_id') !== 'verified-srkl-client' ||
+          signed.get('login_method') !== 'email' || !signed.has('sig')) {
+        return Response.json({ error: 'invalid_credentials' }, { status: 401 });
+      }
+      if (path.endsWith('/sign-up/email') && body.name !== 'Example Person') {
+        return Response.json({ error: 'invalid_registration' }, { status: 400 });
+      }
+      const destination = emailContinuation === 'consent'
+        ? 'https://luth.example.test/consent'
+        : emailContinuation === 'external' ? 'https://malicious.example.test/hijack'
+        : redirectUri + '?code=valid-authorization-code&state=' +
+          encodeURIComponent(signed.get('state') || '') +
+          '&iss=' + encodeURIComponent(issuer);
+      return Response.json({ url: destination, redirect: true });
+    }
     throw new Error('Unexpected OAuth upstream: ' + path);
   });
   let time = Date.parse('2026-11-19T14:00:00Z');
@@ -122,7 +152,8 @@ function fixture(publicClient = false) {
     ));
   }
   return { database, bff, begin, finish, transport, setAvailable(value: boolean) { available = value; },
-    advance(ms: number) { time += ms; } };
+    advance(ms: number) { time += ms; },
+    setEmailContinuation(value: 'callback' | 'consent' | 'external') { emailContinuation = value; } };
 }
 
 describe('Kloks canonical Better Auth application OAuth BFF', () => {
@@ -229,4 +260,77 @@ describe('Kloks canonical Better Auth application OAuth BFF', () => {
     expect(accepted?.status).toBe(200);
     expect((await f.bff.getSession(new Request(logoutUrl, { headers: { cookie: sessionCookie } })))).toBeNull();
   });
+  it('completes first-party email login entirely from the initial app form via signed OAuth PKCE', async () => {
+    const f = fixture();
+    const response = await f.bff.handle(new Request(appOrigin + '/api/auth/oidc/email/sign-in', {
+      method: 'POST',
+      headers: { origin: appOrigin, 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'person@example.test', password: 'correct', next: '/workspaces' }),
+    }));
+    expect(response?.status).toBe(200);
+    expect(await response?.json()).toEqual({ success: true });
+    const browserCookie = response!.headers.get('set-cookie')!.split(';')[0]!;
+    expect(browserCookie).toMatch(/^__Host-ultrst_oidc_session=[A-Za-z0-9_-]{43}$/);
+    const session = await f.bff.handle(new Request(appOrigin + '/api/auth/oidc/session', {
+      headers: { cookie: browserCookie },
+    }));
+    expect(session?.status).toBe(200);
+    expect((await session!.json()).user.id).toBe('verified-luth-user');
+    const requests = f.transport.mock.calls.map(call => new URL(String(call[0])).pathname);
+    expect(requests).toContain('/api/auth/oauth2/authorize');
+    expect(requests).toContain('/api/auth/sign-in/email');
+    expect(requests).toContain('/api/auth/oauth2/token');
+    expect(requests).not.toContain('/api/auth/token');
+    expect(response!.headers.get('set-cookie')).not.toContain('luth-access-token');
+  });
+
+  it('registers through Luth without exposing the password or issuing a parallel session', async () => {
+    const f = fixture(true);
+    const response = await f.bff.handle(new Request(appOrigin + '/api/auth/oidc/email/sign-up', {
+      method: 'POST',
+      headers: { origin: appOrigin, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Example Person', email: 'person@example.test',
+        password: 'correct', next: '/' }),
+    }));
+    expect(response?.status).toBe(200);
+    const signup = f.transport.mock.calls.find(call => String(call[0]).endsWith('/sign-up/email'))!;
+    expect(JSON.parse(String(signup[1]?.body)).oauth_query).toContain('sig=');
+    expect(response!.headers.get('set-cookie')).not.toContain('luth-access-token');
+  });
+
+  it('denies cross-site credential posts, malformed payloads and wrong credentials', async () => {
+    const f = fixture();
+    const url = appOrigin + '/api/auth/oidc/email/sign-in';
+    for (const headers of [
+      { origin: 'https://attacker.example.test', 'content-type': 'application/json' },
+      { origin: appOrigin, 'content-type': 'text/plain' },
+      { origin: appOrigin, 'sec-fetch-site': 'cross-site', 'content-type': 'application/json' },
+    ]) {
+      expect((await f.bff.handle(new Request(url, {
+        method: 'POST', headers, body: JSON.stringify({ email: 'person@example.test', password: 'correct' }),
+      })))?.status).toBe(403);
+    }
+    expect((await f.bff.handle(new Request(url, {
+      method: 'POST', headers: { origin: appOrigin, 'content-type': 'application/json' },
+      body: '{"email":"bad","password":"x"}',
+    })))?.status).toBe(400);
+    expect((await f.bff.handle(new Request(url, {
+      method: 'POST', headers: { origin: appOrigin, 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'person@example.test', password: 'wrong' }),
+    })))?.status).toBe(401);
+  });
+
+  it('fails closed when Luth requires consent or redirects away from the exact callback', async () => {
+    for (const destination of ['consent', 'external'] as const) {
+      const f = fixture();
+      f.setEmailContinuation(destination);
+      const response = await f.bff.handle(new Request(appOrigin + '/api/auth/oidc/email/sign-in', {
+        method: 'POST', headers: { origin: appOrigin, 'content-type': 'application/json' },
+        body: JSON.stringify({ email: 'person@example.test', password: 'correct' }),
+      }));
+      expect(response?.status).toBe(409);
+      expect(response?.headers.get('set-cookie')).toBeNull();
+    }
+  });
+
 });

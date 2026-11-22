@@ -208,6 +208,124 @@ export function createOAuthBff(config: OAuthBffConfig) {
     } });
   }
 
+
+  /**
+   * Same-origin credential handoff for the application's initial login form.
+   * This is NOT a password grant or a second identity/session authority:
+   * Luth/Better Auth verifies the credentials and signed oauth_query, then
+   * issues a standard PKCE authorization code for the registered client.
+   * Only the ordinary BFF callback can mint the first-party session cookie.
+   *
+   * Clients requiring interactive Luth consent must use the hosted OAuth
+   * authorization route. Consent is never silently bypassed here.
+   */
+  async function emailCredentials(request: Request, operation: 'sign-in' | 'sign-up'): Promise<Response> {
+    if (request.method !== 'POST') return reply({ error: 'METHOD_NOT_ALLOWED' }, 405);
+    if (request.headers.get('origin') !== configOrigin(config).origin ||
+        request.headers.get('sec-fetch-site') === 'cross-site' ||
+        !/^application\/json(?:\s*;|$)/i.test(request.headers.get('content-type') || '')) {
+      return reply({ error: 'ORIGIN_DENIED' }, 403);
+    }
+    const contentLength = Number(request.headers.get('content-length') || 0);
+    if (contentLength > 4096) return reply({ error: 'INVALID_CREDENTIALS_REQUEST' }, 400);
+    let input: Record<string, unknown>;
+    try {
+      const raw = await request.text();
+      if (raw.length > 4096) throw new Error('BODY_TOO_LARGE');
+      input = JSON.parse(raw) as Record<string, unknown>;
+      if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('INVALID_BODY');
+    } catch { return reply({ error: 'INVALID_CREDENTIALS_REQUEST' }, 400); }
+    const email = input.email, password = input.password, name = input.name;
+    if (typeof email !== 'string' || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
+        typeof password !== 'string' || !password || password.length > 1024 ||
+        (operation === 'sign-up' && (typeof name !== 'string' || !name.trim() || name.length > 120))) {
+      return reply({ error: 'INVALID_CREDENTIALS_REQUEST' }, 400);
+    }
+    const next = typeof input.next === 'string' ? input.next : '/';
+    if (next.length > 2048 || localReturnTo(next, config) !== next) {
+      return reply({ error: 'INVALID_AUTH_RETURN_PATH' }, 400);
+    }
+
+    // Reuse the existing PKCE/state flow and database; never create a parallel
+    // app-auth token or store a password in the application database.
+    const started = await start(new Request(
+      configOrigin(config).origin + '/api/auth/oidc/start?method=email&next=' + encodeURIComponent(next),
+    ));
+    const authorization = started.headers.get('location');
+    const flowCookie = started.headers.get('set-cookie')?.split(';')[0];
+    if (started.status !== 303 || !authorization || !flowCookie) {
+      return reply({ error: 'OAUTH_EMAIL_FLOW_UNAVAILABLE' }, 503);
+    }
+
+    try {
+      const upstream = config.fetcher || fetch;
+      const loginRedirect = await upstream(authorization, { method: 'GET', cache: 'no-store', redirect: 'manual' });
+      const location = loginRedirect.headers.get('location');
+      if (loginRedirect.status < 300 || loginRedirect.status >= 400 || !location) {
+        return reply({ error: 'OAUTH_EMAIL_FLOW_UNAVAILABLE' }, 503);
+      }
+      const loginPage = new URL(location, config.issuer);
+      const issuerOrigin = new URL(config.issuer).origin;
+      // Never follow arbitrary upstream redirects or accept unsigned OAuth
+      // parameters supplied by the application.
+      if (loginPage.origin !== issuerOrigin || loginPage.pathname !== '/' ||
+          loginPage.searchParams.getAll('sig').length !== 1 ||
+          !loginPage.searchParams.getAll('ba_param').includes('client_id')) {
+        return reply({ error: 'OAUTH_EMAIL_QUERY_INVALID' }, 502);
+      }
+      const signedNames = new Set(['sig', 'ba_param', ...loginPage.searchParams.getAll('ba_param')]);
+      const oauthQuery = new URLSearchParams(
+        [...loginPage.searchParams].filter(([key]) => signedNames.has(key)),
+      ).toString();
+      const signed = new URLSearchParams(oauthQuery);
+      if (oauthQuery.length > 8192 || signed.get('client_id') !== config.clientId ||
+          signed.get('redirect_uri') !== config.redirectUri ||
+          signed.get('login_method') !== 'email') {
+        return reply({ error: 'OAUTH_EMAIL_QUERY_INVALID' }, 502);
+      }
+      const credentials = operation === 'sign-up'
+        ? { email, password, name, oauth_query: oauthQuery }
+        : { email, password, oauth_query: oauthQuery };
+      const signedIn = await upstream(config.issuer + '/' + operation + '/email', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(credentials), cache: 'no-store', redirect: 'manual',
+      });
+      if (signedIn.status === 400 || signedIn.status === 401 || signedIn.status === 403) {
+        return reply({ error: operation === 'sign-up' ? 'ACCOUNT_CREATION_REJECTED' : 'INVALID_EMAIL_CREDENTIALS' }, 401);
+      }
+      if (!signedIn.ok && !(signedIn.status >= 300 && signedIn.status < 400)) {
+        return reply({ error: 'LUTH_EMAIL_AUTH_UNAVAILABLE' }, 503);
+      }
+      let destination = signedIn.headers.get('location');
+      if (!destination && signedIn.ok) {
+        const data = await signedIn.json() as Record<string, unknown>;
+        if (typeof data.url === 'string') destination = data.url;
+      }
+      if (!destination) return reply({ error: 'OAUTH_EMAIL_CONTINUATION_UNAVAILABLE' }, 502);
+      const target = new URL(destination, issuerOrigin);
+      // First-party authorization can complete without visiting Luth's
+      // credential screen. Third-party consent still requires hosted UX.
+      // Never transform a consent/login redirect into authorization.
+      if (target.origin !== configOrigin(config).origin ||
+          target.pathname !== new URL(config.redirectUri).pathname) {
+        return reply({ error: 'OAUTH_INTERACTIVE_CONSENT_REQUIRED' }, 409);
+      }
+      const completed = await callback(new Request(target.toString(), {
+        headers: { cookie: flowCookie },
+      }));
+      const sessionCookie = completed.headers.get('set-cookie');
+      if (completed.status !== 303 || !sessionCookie ||
+          !sessionCookie.startsWith(cookieName(config, 'session') + '=')) {
+        return reply({ error: 'OAUTH_EMAIL_CALLBACK_REJECTED' }, 502);
+      }
+      return Response.json({ success: true }, { headers: {
+        'set-cookie': sessionCookie, 'cache-control': 'no-store',
+      } });
+    } catch {
+      return reply({ error: 'OAUTH_EMAIL_FLOW_UNAVAILABLE' }, 503);
+    }
+  }
+
   async function callback(request: Request): Promise<Response> {
     if (request.method !== 'GET') return reply({ error: 'METHOD_NOT_ALLOWED' }, 405);
     const url = new URL(request.url);
@@ -355,11 +473,13 @@ export function createOAuthBff(config: OAuthBffConfig) {
   async function handle(request: Request): Promise<Response | null> {
     const path = new URL(request.url).pathname;
     if (path === '/api/auth/oidc/start') return start(request);
+    if (path === '/api/auth/oidc/email/sign-in') return emailCredentials(request, 'sign-in');
+    if (path === '/api/auth/oidc/email/sign-up') return emailCredentials(request, 'sign-up');
     if (path === '/api/auth/oidc/callback') return callback(request);
     if (path === '/api/auth/oidc/session') return session(request);
     if (path === '/api/auth/oidc/logout') return signOut(request);
     return null;
   }
 
-  return { start, callback, getSession, session, signOut, handle };
+  return { start, emailCredentials, callback, getSession, session, signOut, handle };
 }
