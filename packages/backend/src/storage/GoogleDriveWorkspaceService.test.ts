@@ -674,8 +674,8 @@ describe('Fetch-native canonical Google Drive workspace service', () => {
     await second.write('workspace-two/audio.bin', payload, 'application/octet-stream');
 
     expect(created).toEqual([
-      { name: 'workspace-one', parents: ['folder-root-one'] },
-      { name: 'workspace-two', parents: ['folder-root-two'] },
+      { name: 'workspace-one', mimeType: 'application/vnd.google-apps.folder', parents: ['folder-root-one'] },
+      { name: 'workspace-two', mimeType: 'application/vnd.google-apps.folder', parents: ['folder-root-two'] },
     ]);
     expect(uploaded).toHaveLength(2);
     for (const body of uploaded) {
