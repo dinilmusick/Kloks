@@ -169,7 +169,10 @@ export function createPortableApplicationOAuthBff(
     return json({application:{appId:config.appId},issuer:config.issuer});
   }
   async function handle(current:Request):Promise<Response|null>{
-    const path=new URL(current.url).pathname;
+    const currentUrl=new URL(current.url);
+    if(currentUrl.origin!==config.appOrigin)
+      return json({error:'APPLICATION_ORIGIN_MISMATCH'},403);
+    const path=currentUrl.pathname;
     if(path==='/api/auth/oidc/start')return start(current);
     if(path==='/api/auth/oidc/callback')return callback(current);
     if(path==='/api/auth/oidc/session')return session(current);
