@@ -88,7 +88,7 @@ export function getCookie(request:Request,name:string):string|null {
   const values=(request.headers.get('cookie')||'').split(';').map(x=>x.trim())
     .filter(x=>x.startsWith(name+'='));
   if(values.length!==1)return null;
-  const v=values[0].slice(name.length+1);
+  const v=values[0]!.slice(name.length+1);
   return v.length<=3500&&/^[A-Za-z0-9_.-]+$/.test(v)?v:null;
 }
 export function localReturnTo(value:string|null):string {
