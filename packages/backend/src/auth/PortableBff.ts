@@ -103,7 +103,7 @@ export function createPortableApplicationOAuthBff(
        !/^s1\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]+$/.test(body.envelope))
       return json({error:'APP_SESSION_ENVELOPE_INVALID'},503);
     const response=new Response(null,{status:303,
-      headers:{location:new URL(flow.returnTo,config.appOrigin).href,
+      headers:{location:new URL(localReturnTo(flow.returnTo),config.appOrigin).href,
         'cache-control':'no-store','referrer-policy':'no-referrer'}});
     response.headers.append('set-cookie',cookie(config,'session',body.envelope,7*86400));
     response.headers.append('set-cookie',cookie(config,'flow','',0));
