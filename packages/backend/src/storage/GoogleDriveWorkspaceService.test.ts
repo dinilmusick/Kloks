@@ -207,6 +207,50 @@ describe('Fetch-native canonical Google Drive workspace service', () => {
     expect(persistTokens).toHaveBeenCalledTimes(1);
   });
 
+  it('coalesces token refresh across two independently created workspace clients of one connection', async () => {
+    let releaseRefresh!: (response: Response) => void;
+    let started!: () => void;
+    const refreshStarted = new Promise<void>((resolve) => { started = resolve; });
+    const tokenResponse = new Promise<Response>((resolve) => { releaseRefresh = resolve; });
+    let refreshCalls = 0;
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+      if (String(input) === 'https://oauth2.googleapis.com/token') {
+        refreshCalls += 1;
+        started();
+        return tokenResponse;
+      }
+      return jsonResponse({ user: { permissionId: 'owner-shared-account' } });
+    });
+    const persistTokens = vi.fn();
+    const options = {
+      clientId: 'system-client',
+      clientSecret: 'system-secret',
+      redirectUri: 'https://broker.example.test/callback',
+      googleAccountId: 'owner-shared-account',
+      refreshKey: JSON.stringify(['luth-owner-a', 'connection-a']),
+      tokens: { accessToken: 'expired-access', refreshToken: 'old-refresh', expiresAt: Date.now() - 60_000 },
+      fetcher,
+      persistTokens,
+    };
+    const first = new GoogleDriveWorkspaceService({ ...options, rootFolderId: 'workspace-one' });
+    const second = new GoogleDriveWorkspaceService({ ...options, rootFolderId: 'workspace-two' });
+    const requests = Promise.all([first.getAccountIdentity(), second.getAccountIdentity()]);
+    await refreshStarted;
+    expect(refreshCalls).toBe(1);
+    releaseRefresh(jsonResponse({ access_token: 'fresh-access', refresh_token: 'fresh-refresh', expires_in: 3600 }));
+    await expect(requests).resolves.toEqual([
+      { accountId: 'owner-shared-account' },
+      { accountId: 'owner-shared-account' },
+    ]);
+    expect(refreshCalls).toBe(1);
+    expect(persistTokens).toHaveBeenCalledTimes(1);
+    const aboutCalls = fetcher.mock.calls.filter((call) => String(call[0]).includes('/about?'));
+    expect(aboutCalls).toHaveLength(2);
+    for (const call of aboutCalls) {
+      expect(new Headers(call[1]?.headers).get('Authorization')).toBe('Bearer fresh-access');
+    }
+  });
+
   it('coalesces concurrent 401 retries so a late rejected request reuses the rotated token', async () => {
     let aboutCalls = 0;
     let refreshCalls = 0;
