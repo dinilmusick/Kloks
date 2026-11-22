@@ -61,6 +61,114 @@ export function createPortableApplicationOAuthBff(
       'set-cookie':cookie(config,'flow',encodeFlow(flow),600),
       'cache-control':'no-store','referrer-policy':'no-referrer'}});
   }
+  /**
+   * First-party credential handoff, using precisely the same public OAuth
+   * authorization and PKCE callback as Google. Better Auth owns validation;
+   * application code does not create credentials, tokens, or shadow sessions.
+   */
+  async function emailCredentials(
+    current:Request,operation:'sign-in'|'sign-up',
+  ):Promise<Response> {
+    if(current.method!=='POST')return json({error:'METHOD_NOT_ALLOWED'},405);
+    if(current.headers.get('origin')!==config.appOrigin||
+       current.headers.get('sec-fetch-site')==='cross-site'||
+       !/^application\/json(?:\s*;|$)/i.test(current.headers.get('content-type')||''))
+      return json({error:'ORIGIN_DENIED'},403);
+    if(Number(current.headers.get('content-length')||0)>4096)
+      return json({error:'INVALID_CREDENTIALS_REQUEST'},400);
+    let fields:Record<string,unknown>;
+    try {
+      const raw=await current.text();
+      if(raw.length>4096)throw Error('PAYLOAD_TOO_LARGE');
+      const parsed=JSON.parse(raw) as unknown;
+      if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))
+        throw Error('INVALID_EMAIL_PAYLOAD');
+      fields=parsed as Record<string,unknown>;
+    }catch{return json({error:'INVALID_CREDENTIALS_REQUEST'},400);}
+    const {email,password,name}=fields;
+    if(typeof email!=='string'||email.length>254||
+       !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||
+       typeof password!=='string'||!password||password.length>1024||
+       (operation==='sign-up'&&(typeof name!=='string'||!name.trim()||name.length>120)))
+      return json({error:'INVALID_CREDENTIALS_REQUEST'},400);
+    const next=typeof fields.next==='string'?fields.next:'/';
+    if(next.length>2048||localReturnTo(next)!==next)
+      return json({error:'INVALID_AUTH_RETURN_PATH'},400);
+
+    const generated=await start(new Request(
+      config.appOrigin+'/api/auth/oidc/start?method=email&next='+encodeURIComponent(next),
+    ));
+    const authorization=generated.headers.get('location');
+    const flowCookie=generated.headers.get('set-cookie')?.split(';')[0];
+    if(generated.status!==303||!authorization||!flowCookie)
+      return json({error:'OAUTH_EMAIL_FLOW_UNAVAILABLE'},503);
+    const flowUrl=new URL(authorization);
+    const expectedClientId=flowUrl.searchParams.get('client_id');
+    if(flowUrl.origin!==config.issuerOrigin||!expectedClientId)
+      return json({error:'OAUTH_EMAIL_FLOW_UNAVAILABLE'},503);
+    try {
+      const login=await fetch(authorization,{
+        method:'GET',cache:'no-store',credentials:'omit',redirect:'manual',
+      });
+      const redirect=login.headers.get('location');
+      if(login.status<300||login.status>=400||!redirect)
+        return json({error:'OAUTH_EMAIL_FLOW_UNAVAILABLE'},503);
+      const signedPage=new URL(redirect,config.issuer);
+      if(signedPage.origin!==config.issuerOrigin||signedPage.pathname!=='/'||
+         signedPage.searchParams.getAll('sig').length!==1||
+         !signedPage.searchParams.getAll('ba_param').includes('client_id'))
+        return json({error:'OAUTH_EMAIL_QUERY_INVALID'},502);
+      const signedNames=new Set(['sig','ba_param',
+        ...signedPage.searchParams.getAll('ba_param')]);
+      const signedQuery=new URLSearchParams(
+        [...signedPage.searchParams].filter(([key])=>signedNames.has(key)),
+      ).toString();
+      const signed=new URLSearchParams(signedQuery);
+      if(signedQuery.length>8192||
+         signed.get('client_id')!==expectedClientId||
+         signed.get('redirect_uri')!==config.redirectUri||
+         signed.get('login_method')!=='email')
+        return json({error:'OAUTH_EMAIL_QUERY_INVALID'},502);
+      const credentials=operation==='sign-up'
+        ?{email,password,name,oauth_query:signedQuery}
+        :{email,password,oauth_query:signedQuery};
+      const result=await fetch(config.issuer+'/'+operation+'/email',{
+        method:'POST',cache:'no-store',credentials:'omit',redirect:'manual',
+        headers:{'content-type':'application/json'},
+        body:JSON.stringify(credentials),
+      });
+      if([400,401,403].includes(result.status))
+        return json({error:operation==='sign-up'?
+          'ACCOUNT_CREATION_REJECTED':'INVALID_EMAIL_CREDENTIALS'},401);
+      if(!result.ok && (result.status<300||result.status>=400))
+        return json({error:'LUTH_EMAIL_AUTH_UNAVAILABLE'},503);
+      let location=result.headers.get('location');
+      if(!location && result.ok){
+        const body=await result.json() as {url?:unknown};
+        if(typeof body.url==='string')location=body.url;
+      }
+      if(!location)return json({error:'OAUTH_EMAIL_CONTINUATION_UNAVAILABLE'},502);
+      const target=new URL(location,config.issuerOrigin);
+      if(target.origin!==config.appOrigin||
+         target.pathname!==new URL(config.redirectUri).pathname)
+        return json({error:'OAUTH_INTERACTIVE_CONSENT_REQUIRED'},409);
+      const completed=await callback(new Request(target.href,{
+        headers:{cookie:flowCookie},
+      }));
+      const cookies=completed.headers.getSetCookie();
+      const sessionCookie=cookies.find(value=>
+        value.startsWith(cookieName(config,'session')+'='));
+      if(completed.status!==303||!sessionCookie)
+        return json({error:'OAUTH_EMAIL_CALLBACK_REJECTED'},502);
+      const response=json({success:true});
+      response.headers.append('set-cookie',sessionCookie);
+      const clearFlow=cookies.find(value=>
+        value.startsWith(cookieName(config,'flow')+'='));
+      if(clearFlow)response.headers.append('set-cookie',clearFlow);
+      return response;
+    }catch{return json({error:'OAUTH_EMAIL_FLOW_UNAVAILABLE'},503);}
+  }
+
   async function callback(current:Request):Promise<Response>{
     if(current.method!=='GET')return json({error:'METHOD_NOT_ALLOWED'},405);
     const url=new URL(current.url);
@@ -172,6 +280,8 @@ export function createPortableApplicationOAuthBff(
       return json({error:'APPLICATION_ORIGIN_MISMATCH'},403);
     const path=currentUrl.pathname;
     if(path==='/api/auth/oidc/start')return start(current);
+    if(path==='/api/auth/oidc/email/sign-in')return emailCredentials(current,'sign-in');
+    if(path==='/api/auth/oidc/email/sign-up')return emailCredentials(current,'sign-up');
     if(path==='/api/auth/oidc/callback')return callback(current);
     if(path==='/api/auth/oidc/session')return session(current);
     if(path==='/api/auth/oidc/logout')return signOut(current);
@@ -184,5 +294,5 @@ export function createPortableApplicationOAuthBff(
     }
     return null;
   }
-  return {start,callback,getSession,session,signOut,handle};
+  return {start,emailCredentials,callback,getSession,session,signOut,handle};
 }
