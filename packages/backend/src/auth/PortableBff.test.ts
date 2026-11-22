@@ -129,4 +129,76 @@ describe('APP_URL-only Luth-backed canonical OAuth BFF',()=>{
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({application:{appId:'aiko'},issuer:authIssuer});
   });
+  it('rejects malformed or cross-site portable email credentials before Luth access',async()=>{
+    const noOrigin=new Request(base+'/email/sign-in',{
+      method:'POST',headers:{'content-type':'application/json'},
+      body:JSON.stringify({email:'person@example.test',password:'password'}),
+    });
+    const denied=(await createCanonicalApplicationOAuthBff(noOrigin,env,'aiko').handle(noOrigin))!;
+    expect(denied.status).toBe(403);
+    const malformed=new Request(base+'/email/sign-up',{
+      method:'POST',headers:{origin,'content-type':'application/json'},
+      body:JSON.stringify({email:'not-an-email',password:'pw',name:'User'}),
+    });
+    const rejected=(await createCanonicalApplicationOAuthBff(malformed,env,'aiko').handle(malformed))!;
+    expect(rejected.status).toBe(400);
+    expect((await rejected.json()).error).toBe('INVALID_CREDENTIALS_REQUEST');
+    expect(requests).toHaveLength(0);
+  });
+
+  it('uses the standard portable PKCE callback and issuer seal for email login',async()=>{
+    const allCalls:string[]=[];
+    let state='';
+    let signedClient='';
+    vi.stubGlobal('fetch',vi.fn(async(input:string,init?:RequestInit)=>{
+      const url=new URL(String(input));
+      allCalls.push(url.pathname);
+      if(url.pathname==='/api/app-session/v1/client'){
+        return Response.json({appId:'aiko',clientId,redirectUri:base+'/callback'});
+      }
+      if(url.pathname==='/api/auth/oauth2/authorize'){
+        expect(init?.redirect).toBe('manual');
+        state=url.searchParams.get('state')||'';
+        signedClient=url.searchParams.get('client_id')||'';
+        const signedUrl=new URL(issuer+'/');
+        signedUrl.searchParams.set('sig','test-server-signature');
+        for(const [key,value] of url.searchParams){
+          signedUrl.searchParams.append('ba_param',key);
+          signedUrl.searchParams.set(key,value);
+        }
+        return new Response(null,{status:302,headers:{location:signedUrl.href}});
+      }
+      if(url.pathname==='/api/auth/sign-in/email'){
+        const fields=JSON.parse(String(init?.body)) as Record<string,string>;
+        expect(fields.email).toBe('person@example.test');
+        expect(fields.oauth_query).toContain('sig=test-server-signature');
+        expect(new URLSearchParams(fields.oauth_query).get('client_id')).toBe(signedClient);
+        return new Response(null,{status:302,headers:{
+          location:base+'/callback?state='+encodeURIComponent(state)+
+            '&iss='+encodeURIComponent(authIssuer)+'&code=one-time-email-code-123456789',
+        }});
+      }
+      if(url.pathname==='/api/auth/oauth2/token')
+        return Response.json({access_token:token,refresh_token:refresh});
+      if(url.pathname==='/api/app-session/v1/seal')
+        return Response.json({envelope});
+      throw Error('unexpected issuer call: '+url.pathname);
+    }));
+    const request=new Request(base+'/email/sign-in',{
+      method:'POST',
+      headers:{origin,'content-type':'application/json','sec-fetch-site':'same-origin'},
+      body:JSON.stringify({email:'person@example.test',password:'do-not-store-this'}),
+    });
+    const response=(await createCanonicalApplicationOAuthBff(request,env,'aiko').handle(request))!;
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({success:true});
+    expect(response.headers.getSetCookie().some(cookie=>
+      cookie.startsWith('__Host-ultrst_oidc_session='+envelope))).toBe(true);
+    expect(allCalls).toEqual([
+      '/api/app-session/v1/client','/api/auth/oauth2/authorize',
+      '/api/auth/sign-in/email','/api/auth/oauth2/token',
+      '/api/app-session/v1/seal',
+    ]);
+  });
+
 });
