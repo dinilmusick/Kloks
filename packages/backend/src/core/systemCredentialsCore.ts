@@ -20,7 +20,6 @@ export interface GoogleDriveOAuthConfiguration {
   clientSecret: string;
   redirectUri: string;
   stateSecret: string;
-  allowedReturnOrigins: string[];
 }
 
 function parseCredentials(value: unknown): Record<string, any> {
@@ -130,20 +129,9 @@ export async function getGoogleDriveOAuthConfiguration(
     throw new Error('[STORAGE_PROVIDER_CONFIGURATION_INVALID] Google Drive OAuth redirect URI must use HTTPS (localhost is allowed for development).');
   }
 
-  const allowedReturnOrigins = Array.isArray(oauth.allowedReturnOrigins)
-    ? oauth.allowedReturnOrigins.flatMap((value: unknown) => {
-        if (typeof value !== 'string') return [];
-        try {
-          const url = new URL(value.trim());
-          if (url.protocol !== 'https:' && url.hostname !== 'localhost') return [];
-          return [url.origin];
-        } catch {
-          return [];
-        }
-      })
-    : [];
-
-  return { clientId, clientSecret, redirectUri, stateSecret, allowedReturnOrigins };
+  // Legacy allowedReturnOrigins is deliberately ignored: only a server-side
+  // Luth client verifier may bind an exact return URI to a user session.
+  return { clientId, clientSecret, redirectUri, stateSecret };
 }
 
 /**
