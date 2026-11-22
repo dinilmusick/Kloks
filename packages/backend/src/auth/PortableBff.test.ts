@@ -107,15 +107,62 @@ describe('APP_URL-only Luth-backed canonical OAuth BFF',()=>{
     expect(response.headers.get('set-cookie')).toContain('Max-Age=0');
     expect(requests.map(x=>x.url)).toEqual([issuer+'/api/app-session/v1/revoke']);
   });
-  it('fails closed if claimed canonical client is not registered',async()=>{
-    const baseFetch=globalThis.fetch;
+  it('uses anonymous public-client DCR for a new application without an origin allowlist',async()=>{
+    const issued='issuer-issued-public-client-for-kone';
+    const seen:string[]=[];
     vi.stubGlobal('fetch',vi.fn(async(input:string,init?:RequestInit)=>{
-      if(String(input).startsWith(issuer+'/api/app-session/v1/client?'))
+      const url=new URL(String(input));seen.push(url.pathname);
+      if(url.pathname==='/api/app-session/v1/client')
         return Response.json({error:'APPLICATION_REGISTRATION_REQUIRED'},{status:404});
-      return baseFetch(input,init);
+      if(url.pathname==='/api/auth/oauth2/register'){
+        expect(init?.method).toBe('POST');
+        const data=JSON.parse(String(init?.body)) as Record<string,unknown>;
+        expect(data).toMatchObject({
+          client_name:'aiko',redirect_uris:[base+'/callback'],
+          token_endpoint_auth_method:'none',
+          response_types:['code'],
+          grant_types:['authorization_code','refresh_token'],
+        });
+        return Response.json({
+          client_id:issued,token_endpoint_auth_method:'none',
+          redirect_uris:[base+'/callback'],
+          grant_types:['authorization_code','refresh_token'],
+        },{status:201});
+      }
+      throw Error('unexpected endpoint '+url.pathname);
+    }));
+    const response=await handler('/api/auth/oidc/start').start(new Request(base+'/start?method=google'));
+    expect(response.status).toBe(303);
+    expect(new URL(response.headers.get('location')||'').searchParams.get('client_id')).toBe(issued);
+    expect(response.headers.get('set-cookie')).toContain('HttpOnly');
+    expect(seen).toEqual(['/api/app-session/v1/client','/api/auth/oauth2/register']);
+  });
+  it('rejects forged DCR callback bindings and confidential clients',async()=>{
+    for(const claim of [
+      {client_id:'forged-client-id',token_endpoint_auth_method:'none',
+        redirect_uris:['https://evil.example.test/callback']},
+      {client_id:'confidential-client-id',token_endpoint_auth_method:'client_secret_post',
+        redirect_uris:[base+'/callback']},
+    ]){
+      vi.stubGlobal('fetch',vi.fn(async(input:string)=>{
+        const url=new URL(String(input));
+        if(url.pathname==='/api/app-session/v1/client')
+          return Response.json({error:'APPLICATION_REGISTRATION_REQUIRED'},{status:404});
+        return Response.json(claim,{status:201});
+      }));
+      await expect(handler('/api/auth/oidc/start').start(
+        new Request(base+'/start'))).rejects.toThrow('LUTH_PUBLIC_CLIENT_REGISTRATION_INVALID');
+    }
+  });
+  it('fails closed if the Luth public registration endpoint is unavailable',async()=>{
+    vi.stubGlobal('fetch',vi.fn(async(input:string)=>{
+      const url=new URL(String(input));
+      if(url.pathname==='/api/app-session/v1/client')
+        return Response.json({error:'APPLICATION_REGISTRATION_REQUIRED'},{status:404});
+      return Response.json({error:'temporarily_unavailable'},{status:503});
     }));
     await expect(handler('/api/auth/oidc/start').start(
-      new Request(base+'/start'))).rejects.toThrow('APPLICATION_REGISTRATION_REQUIRED');
+      new Request(base+'/start'))).rejects.toThrow('LUTH_PUBLIC_CLIENT_REGISTRATION_UNAVAILABLE');
   });
   it('rejects unverified public client metadata despite a plausible client ID',async()=>{
     vi.stubGlobal('fetch',vi.fn(async()=>Response.json({
