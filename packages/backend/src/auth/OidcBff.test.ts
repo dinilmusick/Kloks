@@ -281,7 +281,7 @@ describe('Kloks canonical Better Auth application OAuth BFF', () => {
     expect(requests).toContain('/api/auth/sign-in/email');
     expect(requests).toContain('/api/auth/oauth2/token');
     expect(requests).not.toContain('/api/auth/token');
-    expect(JSON.stringify(await session!.clone().text())).not.toContain('luth-access-token');
+    expect(response!.headers.get('set-cookie')).not.toContain('luth-access-token');
   });
 
   it('registers through Luth without exposing the password or issuing a parallel session', async () => {
