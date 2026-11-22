@@ -192,7 +192,9 @@ export async function createGoogleDriveAuthorizationRequest(
   const issuedAt = Date.now();
   const state: GoogleDriveAuthorizationState = {
     userId: principal.userId,
-    sessionId: principal.sessionId,
+    // Only an opaque HMAC binding is exposed in the signed state and
+    // durable intent row; the actual Luth session identifier remains server-side.
+    sessionId: await signPayload(`google-drive-session-v1:${principal.sessionId}`, config.stateSecret),
     returnTo,
     callbackOrigin,
     nonce: randomNonce(),
@@ -269,8 +271,11 @@ export async function verifyGoogleDriveAuthorizationState(
     throw new Error('Google Drive OAuth nonce validation failed. Restart the connection flow.');
   }
   const principal = await verifiedPrincipal(security);
+  const expectedSessionBinding = await signPayload(
+    `google-drive-session-v1:${principal.sessionId}`, config.stateSecret,
+  );
   if (!constantTimeEqual(parsed.userId, principal.userId)
-    || !constantTimeEqual(parsed.sessionId, principal.sessionId)
+    || !constantTimeEqual(parsed.sessionId, expectedSessionBinding)
     || validateReturnTo(parsed.returnTo) !== principal.clientRedirectUri) {
     throw new Error('Google Drive OAuth state is not bound to the verified Luth principal and client.');
   }
