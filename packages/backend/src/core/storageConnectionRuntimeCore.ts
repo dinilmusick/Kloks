@@ -25,10 +25,12 @@ function makeQuery(env?: Record<string, unknown>): StorageQuery {
   return (sql, params) => queryUnifiedDb(sql, params, env);
 }
 function safeRelativePath(value: string): string {
-  const normalized = String(value || '').replace(/\\/g, '/').replace(/^\/+/, '');
+  const normalized = String(value || '').replace(/\\/g, '/');
   const parts = normalized.split('/');
   if (
     !normalized
+    || normalized.startsWith('/')
+    || /^[A-Za-z]:/.test(normalized)
     || normalized.includes('\0')
     || parts.some((part) => !part || part === '.' || part === '..')
   ) {
