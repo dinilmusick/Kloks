@@ -115,8 +115,9 @@ function validateReturnTo(returnToInput: string): string {
   } catch {
     throw new Error('Google Drive OAuth client redirect URI must be an absolute URL.');
   }
+  const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(returnTo.hostname);
   if (returnTo.username || returnTo.password || returnTo.hash
-    || (returnTo.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(returnTo.hostname))) {
+    || (returnTo.protocol !== 'https:' && !(returnTo.protocol === 'http:' && loopback))) {
     throw new Error('Google Drive OAuth client redirect URI must be an HTTPS URL (loopback HTTP is for local development only).');
   }
   return returnTo.toString();
