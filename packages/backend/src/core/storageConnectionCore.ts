@@ -903,7 +903,6 @@ export interface GoogleDriveSystemOAuthConfiguration {
   clientSecret: string;
   redirectUri: string;
   stateSecret: string;
-  allowedReturnOrigins: string[];
 }
 
 /** Resolve system-owned Google OAuth configuration from the canonical system credential record. */
@@ -999,8 +998,12 @@ export async function createGoogleDriveWorkspaceClient(
     throw new Error('Google Drive connection has no saved authorization tokens. Reconnect the Google account.');
   }
 
-  const connectionRootFolderId = String(connection.googleRootFolderId || 'root');
-  const selectedRootFolderId = String(rootFolderId || connectionRootFolderId);
+  // Explicit workspace roots are independent. Legacy connection roots remain
+  // readable only as a fallback for older unscoped account consumers.
+  const selectedRootFolderId = String(rootFolderId || connection.googleRootFolderId || 'root').trim();
+  if (!selectedRootFolderId || !/^(?:root|[A-Za-z0-9_-]{1,200})$/.test(selectedRootFolderId)) {
+    throw new Error('The Google Drive workspace root folder ID is invalid.');
+  }
   const createService = (selectedRoot: string) => new GoogleDriveWorkspaceService({
     clientId: system.clientId,
     clientSecret: system.clientSecret,
@@ -1013,11 +1016,11 @@ export async function createGoogleDriveWorkspaceClient(
     },
   });
 
-  if (selectedRootFolderId !== connectionRootFolderId) {
-    const rootVerifier = createService(connectionRootFolderId);
-    await rootVerifier.assertFolderWithinRoot(selectedRootFolderId);
-  }
-  return createService(selectedRootFolderId);
+  const service = createService(selectedRootFolderId);
+  // Account identity is checked before authorizing any workspace-specific root.
+  await service.getAccountIdentity();
+  if (rootFolderId && selectedRootFolderId !== 'root') await service.resolveFolder(selectedRootFolderId);
+  return service;
 }
 
 /** Complete the system-configured OAuth exchange and save the resulting user connection. */
@@ -1025,6 +1028,7 @@ export async function completeGoogleDriveAuthorization(
   userId: string,
   code: string,
   query: StorageQuery = DEFAULT_QUERY,
+  codeVerifier?: string,
 ): Promise<PublicStorageConnection> {
   if (!userId?.trim()) throw new Error('A verified Luth user is required to connect Google Drive.');
   const system = await getSystemGoogleOAuthConfiguration(query);
@@ -1035,6 +1039,8 @@ export async function completeGoogleDriveAuthorization(
       redirectUri: system.redirectUri,
     },
     code,
+    undefined,
+    codeVerifier,
   );
 
   const provisional = new GoogleDriveWorkspaceService({
@@ -1084,30 +1090,23 @@ export async function listGoogleDriveFoldersForConnection(
   parentFolderId?: string,
   query: StorageQuery = DEFAULT_QUERY,
 ): Promise<GoogleDriveWorkspaceFolder[]> {
-  const drive = await createGoogleDriveWorkspaceClient(userId, connectionId, query);
-  await drive.getAccountIdentity();
+  const drive = await createGoogleDriveWorkspaceClient(userId, connectionId, query, 'root');
   return drive.listFolders(parentFolderId);
 }
 
-/** Validate and persist the selected Drive root against the user-owned connection. */
+/** Validate a Drive folder for later storage on a particular workspace.
+ * This MUST NOT mutate the user-owned account connection's legacy root fields. */
 export async function selectGoogleDriveRootFolder(
   userId: string,
   connectionId: string,
   folderId: string,
   query: StorageQuery = DEFAULT_QUERY,
 ): Promise<GoogleDriveWorkspaceFolder> {
-  const drive = await createGoogleDriveWorkspaceClient(userId, connectionId, query);
-  await drive.getAccountIdentity();
-  const folder = await drive.selectRootFolder(folderId);
-  const connection = await resolveUserStorageConnectionSecret(userId, connectionId, query, 'google_drive');
-  if (!connection) throw new Error('Google Drive connection was not found for this user.');
-  await persistStorageConnection(userId, {
-    ...connection,
-    googleRootFolderId: folder.id,
-    googleRootFolderName: folder.name,
-    updatedAt: new Date().toISOString(),
-  }, query);
-  return folder;
+  const drive = await createGoogleDriveWorkspaceClient(userId, connectionId, query, 'root');
+  if (folderId === 'root') {
+    return { id: 'root', name: 'My Drive', mimeType: 'application/vnd.google-apps.folder', parentIds: [], modifiedAt: 0 };
+  }
+  return drive.resolveFolder(folderId);
 }
 
 
