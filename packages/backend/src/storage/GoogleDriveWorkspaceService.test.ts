@@ -645,7 +645,7 @@ describe('Fetch-native canonical Google Drive workspace service', () => {
       if (requestUrl.pathname.endsWith('/about')) {
         return jsonResponse({ user: { permissionId: 'google-owner-a', emailAddress: 'a@example.test' } });
       }
-      if (requestUrl.pathname.endsWith('/files') && init?.method === 'POST') {
+      if (requestUrl.pathname === '/drive/v3/files' && init?.method === 'POST') {
         const item = JSON.parse(String(init.body)) as { name: string; parents: string[] };
         created.push(item);
         return jsonResponse({ id: 'folder-' + created.length, name: item.name, mimeType: 'application/vnd.google-apps.folder' });
