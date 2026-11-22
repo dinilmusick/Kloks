@@ -125,7 +125,8 @@ export async function getGoogleDriveOAuthConfiguration(
   } catch {
     throw new Error('[STORAGE_PROVIDER_CONFIGURATION_INVALID] Google Drive OAuth redirect URI must be an absolute URL.');
   }
-  if (parsedRedirect.protocol !== 'https:' && parsedRedirect.hostname !== 'localhost') {
+  if (parsedRedirect.protocol !== 'https:'
+    && !(parsedRedirect.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(parsedRedirect.hostname))) {
     throw new Error('[STORAGE_PROVIDER_CONFIGURATION_INVALID] Google Drive OAuth redirect URI must use HTTPS (localhost is allowed for development).');
   }
 
