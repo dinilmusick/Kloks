@@ -38,6 +38,9 @@ export interface GoogleDriveWorkspaceOptions {
   /** Previously associated Google account ID; a different identity is rejected. */
   googleAccountId?: string;
   fetcher?: typeof fetch;
+  /** Opaque owner+connection key for coalescing simultaneous refreshes across
+   * service instances in one Worker/Node isolate. Server-only; never user input. */
+  refreshKey?: string;
   /** Persists an exchanged or rotated credential set before it becomes current in this instance. */
   persistTokens?: (tokens: GoogleDriveWorkspaceTokens) => Promise<void> | void;
 }
@@ -117,6 +120,7 @@ async function persistTokensSafely(
  * supplied and persisted only by server-side callers.
  */
 export class GoogleDriveWorkspaceService {
+  private static readonly refreshFlights = new Map<string, Promise<GoogleDriveWorkspaceTokens>>();
   private readonly options: GoogleDriveWorkspaceOptions;
   private readonly fetcher: typeof fetch;
   private tokens: GoogleDriveWorkspaceTokens;
@@ -277,23 +281,43 @@ export class GoogleDriveWorkspaceService {
     }
 
     if (!this.refreshPromise) {
-      const refreshToken = this.tokens.refreshToken;
-      this.refreshPromise = GoogleDriveWorkspaceService.requestTokens(
-        this.fetcher,
-        {
-          client_id: this.options.clientId,
-          ...(this.options.clientSecret ? { client_secret: this.options.clientSecret } : {}),
-          refresh_token: refreshToken,
-          grant_type: 'refresh_token',
-        },
-        refreshToken,
-      ).then(async (tokens) => {
-        await persistTokensSafely(this.options.persistTokens, tokens);
-        this.tokens = { ...tokens };
-        return { ...this.tokens };
-      }).finally(() => {
-        this.refreshPromise = undefined;
-      });
+      const refreshKey = this.options.refreshKey;
+      const active = refreshKey ? GoogleDriveWorkspaceService.refreshFlights.get(refreshKey) : undefined;
+      if (active) {
+        // An independent client for the same owner/connection adopts the same
+        // rotated token set. Only the leader persists the exchange.
+        this.refreshPromise = active.then((tokens) => {
+          this.tokens = { ...tokens };
+          return { ...this.tokens };
+        }).finally(() => { this.refreshPromise = undefined; });
+      } else {
+        const refreshToken = this.tokens.refreshToken;
+        const leader = GoogleDriveWorkspaceService.requestTokens(
+          this.fetcher,
+          {
+            client_id: this.options.clientId,
+            ...(this.options.clientSecret ? { client_secret: this.options.clientSecret } : {}),
+            refresh_token: refreshToken,
+            grant_type: 'refresh_token',
+          },
+          refreshToken,
+        ).then(async (tokens) => {
+          await persistTokensSafely(this.options.persistTokens, tokens);
+          this.tokens = { ...tokens };
+          return { ...tokens };
+        });
+        if (refreshKey) {
+          GoogleDriveWorkspaceService.refreshFlights.set(refreshKey, leader);
+          void leader.finally(() => {
+            if (GoogleDriveWorkspaceService.refreshFlights.get(refreshKey) === leader) {
+              GoogleDriveWorkspaceService.refreshFlights.delete(refreshKey);
+            }
+          }).catch(() => {
+            // A failed rotation is already rejected by the initiating request.
+          });
+        }
+        this.refreshPromise = leader.finally(() => { this.refreshPromise = undefined; });
+      }
     }
 
     const refreshed = await this.refreshPromise;
