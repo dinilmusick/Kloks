@@ -1,6 +1,7 @@
 import { neon } from '@neondatabase/serverless';
 import { DEFAULT_LUTH_URL } from '@dinilmusick/gutts/auth';
 import { createOAuthBff } from './OidcBff.js';
+import { createPortableApplicationOAuthBff } from './PortableBff.js';
 
 /**
  * App-local OAuth client registration cache. This is NOT a trusted origins
@@ -86,13 +87,18 @@ export function createCanonicalApplicationOAuthBff(
   request: Request,
   env: CanonicalApplicationAuthEnvironment,
   applicationId: string,
+  skipoConfig?: unknown,
 ) {
   if (!/^[a-z0-9][a-z0-9_-]{0,119}$/.test(applicationId)) {
     throw new Error('INVALID_APP_ID');
   }
   const redirectUri = redirectOf(request, env);
   const databaseUrls = connections(env);
-  if (!databaseUrls.length) throw new Error('SYSTEM_DATABASE_UNAVAILABLE');
+  if (!databaseUrls.length) {
+    // Ordinary cloud Skipo apps use only APP_URL: the Luth server owns
+    // durable OAuth token validity and encrypted opaque session authority.
+    return createPortableApplicationOAuthBff(request, env, applicationId, skipoConfig);
+  }
 
   async function resolve(current: Request) {
     if (redirectOf(current, env) !== redirectUri) {
