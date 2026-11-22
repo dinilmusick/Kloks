@@ -15,9 +15,12 @@ beforeEach(()=>{
   requests=[];
   vi.stubGlobal('fetch',vi.fn(async(input:string,init?:RequestInit)=>{
     requests.push({url:String(input),init});
-    if(String(input)===authIssuer+'/oauth2/register')
-      return Response.json({client_id:clientId,
-        redirect_uris:[base+'/callback'],token_endpoint_auth_method:'none'}, {status:201});
+    if(String(input).startsWith(issuer+'/api/app-session/v1/client?')){
+      const lookup=new URL(String(input));
+      expect(lookup.searchParams.get('appId')).toBe('aiko');
+      expect(lookup.searchParams.get('origin')).toBe(origin);
+      return Response.json({appId:'aiko',clientId,redirectUri:base+'/callback'});
+    }
     if(String(input)===authIssuer+'/oauth2/token')
       return Response.json({access_token:token,refresh_token:refresh,expires_in:3600});
     if(String(input)===issuer+'/api/app-session/v1/seal')
@@ -55,8 +58,8 @@ describe('APP_URL-only Luth-backed canonical OAuth BFF',()=>{
     expect(flowCookie(response!)).toMatch(/__Host-ultrst_oidc_flow=/);
     expect(response?.headers.get('set-cookie')).toContain('HttpOnly');
     expect(response?.headers.get('set-cookie')).toContain('Secure');
-    expect(requests.map(x=>x.url)).toEqual([authIssuer+'/oauth2/register']);
-    expect(String(requests[0].init?.body)).not.toContain('client_secret');
+    expect(requests.map(x=>new URL(x.url).pathname)).toEqual(['/api/app-session/v1/client']);
+    expect(requests[0].init?.method).toBe('GET');
   });
   it('exchanges code on same origin and seals tokens with Luth, never returns browser bearer',async()=>{
     const request=new Request(base+'/start?next=%2Fworkspace');
@@ -103,6 +106,22 @@ describe('APP_URL-only Luth-backed canonical OAuth BFF',()=>{
     expect(response.status).toBe(200);
     expect(response.headers.get('set-cookie')).toContain('Max-Age=0');
     expect(requests.map(x=>x.url)).toEqual([issuer+'/api/app-session/v1/revoke']);
+  });
+  it('fails closed if claimed canonical client is not registered',async()=>{
+    const baseFetch=globalThis.fetch;
+    vi.stubGlobal('fetch',vi.fn(async(input:string,init?:RequestInit)=>{
+      if(String(input).startsWith(issuer+'/api/app-session/v1/client?'))
+        return Response.json({error:'APPLICATION_REGISTRATION_REQUIRED'},{status:404});
+      return baseFetch(input,init);
+    }));
+    await expect(handler('/api/auth/oidc/start').start(
+      new Request(base+'/start'))).rejects.toThrow('APPLICATION_REGISTRATION_REQUIRED');
+  });
+  it('rejects unverified public client metadata despite a plausible client ID',async()=>{
+    vi.stubGlobal('fetch',vi.fn(async()=>Response.json({
+      appId:'srkl',clientId,redirectUri:base+'/callback'})));
+    await expect(handler('/api/auth/oidc/start').start(
+      new Request(base+'/start'))).rejects.toThrow('LUTH_CANONICAL_CLIENT_INVALID');
   });
   it('returns public app discovery without leaking credentials or relying on app DB',async()=>{
     const request=new Request(base+'/discovery');
