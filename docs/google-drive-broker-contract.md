@@ -8,7 +8,7 @@
 
 ## Portable public service
 
-Import from `@ultrst-armada/kloks/backend` (portable backend core export) or the existing `@ultrst-armada/kloks/backend/storage-workspace` facade where its exports include the core. See `packages/backend/src/core/index.ts`.
+Import the broker from **`@ultrst-armada/kloks/backend/storage-broker`** (also `@kloks/backend/storage-broker` for the workspace package). The existing `backend/storage-workspace` entrypoint continues to export the Fetch-based `GoogleDriveWorkspaceService` only. The generic `StorageServiceFacade` intentionally denies the legacy unverified Google OAuth operations; callers must use the verified broker.
 
 ```ts
 type GoogleDriveOAuthSecurity = {
