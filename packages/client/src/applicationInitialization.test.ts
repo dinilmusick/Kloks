@@ -21,8 +21,7 @@ describe('browser-only same-origin application initialization',()=>{
       issuer:'https://luth.example.test/api/auth'})) as unknown as typeof fetch;
     const client=createApplicationUniversalInitializationClient({appId:'aiko'},wrong);
     await expect(client.discover()).rejects.toThrow('APP_IDENTITY_UNVERIFIED');
-    const denied=vi.fn(async()=>Response.json({error:'AUTHENTICATION_REQUIRED'},{status:401}))
-      as unknown as typeof fetch;
+    const denied=vi.fn(async()=>Response.json({error:'AUTHENTICATION_REQUIRED'},{status:401})) as unknown as typeof fetch;
     await expect(createApplicationUniversalInitializationClient({appId:'aiko'},denied)
       .configuration()).rejects.toMatchObject({code:'AUTHENTICATION_REQUIRED'});
   });
