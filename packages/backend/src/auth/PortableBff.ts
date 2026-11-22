@@ -24,23 +24,21 @@ export function createPortableApplicationOAuthBff(
 ){
   const config=portableAuthConfiguration(request,env,appId,skipoConfig);
   async function registerClient():Promise<string> {
-    const response=await providerResponse(config.issuer+'/oauth2/register',{
-      method:'POST',headers:{'content-type':'application/json'},
-      body:JSON.stringify({client_name:config.appId,
-        redirect_uris:[config.redirectUri],application_type:'web',
-        token_endpoint_auth_method:'none',response_types:['code'],
-        grant_types:['authorization_code','refresh_token'],
-        scope:'openid profile email offline_access'}),
-    });
-    if(!response.ok)throw new Error('LUTH_PUBLIC_REGISTRATION_DENIED');
+    // Only the canonical owner-verified app/client mapping may claim appId.
+    // Public dynamic client names are never proof of application identity.
+    const endpoint=new URL('/api/app-session/v1/client',config.issuerOrigin);
+    endpoint.searchParams.set('appId',config.appId);
+    endpoint.searchParams.set('origin',config.appOrigin);
+    const response=await providerResponse(endpoint.href,{method:'GET'});
+    if(response.status===404)throw new Error('APPLICATION_REGISTRATION_REQUIRED');
+    if(!response.ok)throw new Error('LUTH_CANONICAL_REGISTRATION_UNAVAILABLE');
     const data=await response.json() as Record<string,unknown>;
-    if(typeof data.client_id!=='string'||data.client_id.length<5||
-       data.client_id.length>256||
-       !Array.isArray(data.redirect_uris)||data.redirect_uris.length!==1||
-       data.redirect_uris[0]!==config.redirectUri||
-       data.token_endpoint_auth_method!=='none'||data.client_secret!=null)
-      throw new Error('LUTH_PUBLIC_REGISTRATION_INVALID');
-    return data.client_id;
+    if(data.appId!==config.appId ||
+       data.redirectUri!==config.redirectUri ||
+       typeof data.clientId!=='string' ||
+       data.clientId.length<5 || data.clientId.length>256)
+      throw new Error('LUTH_CANONICAL_CLIENT_INVALID');
+    return data.clientId;
   }
   async function start(current:Request):Promise<Response> {
     if(current.method!=='GET')return json({error:'METHOD_NOT_ALLOWED'},405);
