@@ -38,12 +38,9 @@ import {
   testBackblazeCredentials,
 } from './core/storageConnectionCore.js';
 import { getPrimarySrklDeploymentUrl, getSrklAccounts, srklListBackblazeBuckets } from './srkl/SrklDiscoveryService.js';
+// OAuth start/callback lives exclusively at the server-side Luth-verified
+// storage-broker entrypoint; never in the generic callable service facade.
 import {
-  createGoogleDriveAuthorizationRequest,
-  verifyGoogleDriveAuthorizationState,
-} from './core/googleDriveOAuthCore.js';
-import {
-  completeGoogleDriveAuthorization,
   deleteGoogleDriveFileForConnection,
   listGoogleDriveFilesForConnection,
   listGoogleDriveFoldersForConnection,
@@ -181,33 +178,30 @@ export const StorageServiceDefinition: ServiceDefinition = createServiceDefiniti
           (sql, params) => queryUnifiedDb(sql, params, input.env),
         ),
     },
+    // Legacy generic facade methods deliberately fail closed: a facade
+    // operation taking arbitrary userId cannot verify Luth sessions, authorize
+    // an exact registered client callback, or consume a one-time intent.
+    // Broker hosts must use @ultrst-armada/kloks/backend/storage-broker.
     createGoogleDriveAuthorizationRequest: {
       id: 'StorageService.createGoogleDriveAuthorizationRequest',
       name: 'createGoogleDriveAuthorizationRequest',
-      handler: async (input: { userId: string; returnTo: string; callbackOrigin: string; env?: Record<string, unknown> }) =>
-        createGoogleDriveAuthorizationRequest(
-          input,
-          (sql, params) => queryUnifiedDb(sql, params, input.env),
-        ),
+      handler: async () => {
+        throw new Error('Google Drive OAuth requires the Luth-verified storage broker.');
+      },
     },
     verifyGoogleDriveAuthorizationState: {
       id: 'StorageService.verifyGoogleDriveAuthorizationState',
       name: 'verifyGoogleDriveAuthorizationState',
-      handler: async (input: { state: string; nonceCookie: string; callbackOrigin: string; env?: Record<string, unknown> }) =>
-        verifyGoogleDriveAuthorizationState(
-          input,
-          (sql, params) => queryUnifiedDb(sql, params, input.env),
-        ),
+      handler: async () => {
+        throw new Error('Google Drive OAuth state verification requires the Luth-verified storage broker.');
+      },
     },
     completeGoogleDriveAuthorization: {
       id: 'StorageService.completeGoogleDriveAuthorization',
       name: 'completeGoogleDriveAuthorization',
-      handler: async (input: { userId: string; code: string; env?: Record<string, unknown> }) =>
-        completeGoogleDriveAuthorization(
-          input.userId,
-          input.code,
-          (sql, params) => queryUnifiedDb(sql, params, input.env),
-        ),
+      handler: async () => {
+        throw new Error('Google Drive token exchange requires a consumed broker intent.');
+      },
     },
     /** Server-only token persistence for the shared Google Drive adapter. */
     persistGoogleDriveTokens: {
