@@ -17,7 +17,11 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'Google OAuth intents must not expose user-facing RLS policies';
   END IF;
-  IF has_table_privilege('PUBLIC', 'public."ultrst-google-oauth-intents"', 'SELECT') THEN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.table_privileges
+    WHERE table_schema='public' AND table_name='ultrst-google-oauth-intents'
+      AND grantee='PUBLIC'
+  ) THEN
     RAISE EXCEPTION 'PUBLIC table access is not revoked';
   END IF;
 
