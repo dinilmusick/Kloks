@@ -366,7 +366,7 @@ export class GoogleDriveWorkspaceService {
   private static normalizeRelativePath(value: string, allowEmpty = false): string {
     const path = String(value || '').replace(/\\/g, '/');
     if (allowEmpty && !path) return '';
-    if (!path || path.startsWith('/') || path.includes('\\0') || /^[A-Za-z]:/.test(path)
+    if (!path || path.startsWith('/') || path.includes('\0') || /^[A-Za-z]:/.test(path)
       || path.split('/').some((segment) => !segment || segment === '.' || segment === '..')) {
       throw new Error('Google Drive path must be a safe workspace-relative path.');
     }
