@@ -1011,6 +1011,8 @@ export async function createGoogleDriveWorkspaceClient(
     tokens,
     rootFolderId: selectedRoot,
     googleAccountId: String(connection.googleAccountId || ''),
+    // Distinct owners and account connection IDs can never share refresh state.
+    refreshKey: JSON.stringify([userId, connectionId]),
     persistTokens: async (nextTokens) => {
       await persistGoogleDriveTokens(userId, connectionId, nextTokens, query);
     },
