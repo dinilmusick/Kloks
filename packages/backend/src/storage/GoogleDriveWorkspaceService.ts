@@ -356,12 +356,27 @@ export class GoogleDriveWorkspaceService {
       parentId,
       `name = '${quoteDriveQuery(name)}' and trashed = false`,
     );
-    return matches.find((item) => Boolean(item.id));
+    const valid = matches.filter((item) => item.id && item.name === name);
+    // Google Drive allows duplicate filenames; mutating an arbitrary match
+    // could overwrite or delete the wrong revision.
+    if (valid.length > 1) throw new Error('Google Drive path is ambiguous: duplicate names.');
+    return valid[0];
+  }
+
+  private static normalizeRelativePath(value: string, allowEmpty = false): string {
+    const path = String(value || '').replace(/\\/g, '/');
+    if (allowEmpty && !path) return '';
+    if (!path || path.startsWith('/') || path.includes('\\0') || /^[A-Za-z]:/.test(path)
+      || path.split('/').some((segment) => !segment || segment === '.' || segment === '..')) {
+      throw new Error('Google Drive path must be a safe workspace-relative path.');
+    }
+    return path;
   }
 
   private async resolveParent(relativePath: string, create = false): Promise<string> {
     let parent = this.options.rootFolderId || 'root';
-    for (const segment of relativePath.replace(/\\/g, '/').split('/').filter(Boolean)) {
+    const normalized = GoogleDriveWorkspaceService.normalizeRelativePath(relativePath, true);
+    for (const segment of normalized ? normalized.split('/') : []) {
       let child = await this.findChild(parent, segment);
       if (!child && create) {
         const data = await parseJson(await this.api('files', {
@@ -384,7 +399,7 @@ export class GoogleDriveWorkspaceService {
   }
 
   private splitPath(value: string): { parent: string; name: string } {
-    const normalized = value.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    const normalized = GoogleDriveWorkspaceService.normalizeRelativePath(value);
     const index = normalized.lastIndexOf('/');
     return index < 0
       ? { parent: '', name: normalized }
@@ -415,19 +430,23 @@ export class GoogleDriveWorkspaceService {
    */
   async assertFolderWithinRoot(folderId: string): Promise<void> {
     const rootId = this.options.rootFolderId || 'root';
-    if (!folderId || folderId === rootId) return;
+    if (!folderId) throw new Error('A Google Drive folder ID is required.');
+    if (folderId === rootId) return;
+    // Google's 'root' alias can differ from the parent ID exposed by files.
+    const actualRootId = rootId === 'root' ? (await this.resolveFolder('root')).id : rootId;
+    if (folderId === actualRootId) return;
 
     const pending = [folderId];
     const visited = new Set<string>();
     while (pending.length && visited.size < 128) {
       const current = pending.shift()!;
-      if (current === rootId) return;
-      if (current === 'root' && rootId !== 'root') break;
+      if (current === actualRootId) return;
+      if (current === 'root' && actualRootId !== 'root') break;
       if (visited.has(current)) continue;
       visited.add(current);
       const folder = await this.resolveFolder(current);
       for (const parentId of folder.parentIds) {
-        if (parentId === rootId) return;
+        if (parentId === actualRootId) return;
         if (!visited.has(parentId)) pending.push(parentId);
       }
     }
