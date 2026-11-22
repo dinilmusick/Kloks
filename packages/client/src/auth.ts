@@ -7,3 +7,7 @@ export {
   verifyLuthRequest,
 } from './UniversalLuthGuard.js';
 export type { LuthPrincipal } from './UniversalLuthGuard.js';
+
+/** Browser-only same-origin HttpOnly BFF client; no bearer exposure. */
+export { createApplicationAuthClient, ApplicationAuthClient } from '@dinilmusick/gutts/auth';
+export type { ApplicationAuthClientConfig, LuthSessionResult } from '@dinilmusick/gutts/auth';
