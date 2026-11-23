@@ -207,6 +207,50 @@ describe('Fetch-native canonical Google Drive workspace service', () => {
     expect(persistTokens).toHaveBeenCalledTimes(1);
   });
 
+  it('coalesces token refresh across two independently created workspace clients of one connection', async () => {
+    let releaseRefresh!: (response: Response) => void;
+    let started!: () => void;
+    const refreshStarted = new Promise<void>((resolve) => { started = resolve; });
+    const tokenResponse = new Promise<Response>((resolve) => { releaseRefresh = resolve; });
+    let refreshCalls = 0;
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+      if (String(input) === 'https://oauth2.googleapis.com/token') {
+        refreshCalls += 1;
+        started();
+        return tokenResponse;
+      }
+      return jsonResponse({ user: { permissionId: 'owner-shared-account' } });
+    });
+    const persistTokens = vi.fn();
+    const options = {
+      clientId: 'system-client',
+      clientSecret: 'system-secret',
+      redirectUri: 'https://broker.example.test/callback',
+      googleAccountId: 'owner-shared-account',
+      refreshKey: JSON.stringify(['luth-owner-a', 'connection-a']),
+      tokens: { accessToken: 'expired-access', refreshToken: 'old-refresh', expiresAt: Date.now() - 60_000 },
+      fetcher,
+      persistTokens,
+    };
+    const first = new GoogleDriveWorkspaceService({ ...options, rootFolderId: 'workspace-one' });
+    const second = new GoogleDriveWorkspaceService({ ...options, rootFolderId: 'workspace-two' });
+    const requests = Promise.all([first.getAccountIdentity(), second.getAccountIdentity()]);
+    await refreshStarted;
+    expect(refreshCalls).toBe(1);
+    releaseRefresh(jsonResponse({ access_token: 'fresh-access', refresh_token: 'fresh-refresh', expires_in: 3600 }));
+    await expect(requests).resolves.toEqual([
+      { accountId: 'owner-shared-account' },
+      { accountId: 'owner-shared-account' },
+    ]);
+    expect(refreshCalls).toBe(1);
+    expect(persistTokens).toHaveBeenCalledTimes(1);
+    const aboutCalls = fetcher.mock.calls.filter((call) => String(call[0]).includes('/about?'));
+    expect(aboutCalls).toHaveLength(2);
+    for (const call of aboutCalls) {
+      expect(new Headers(call[1]?.headers).get('Authorization')).toBe('Bearer fresh-access');
+    }
+  });
+
   it('coalesces concurrent 401 retries so a late rejected request reuses the rotated token', async () => {
     let aboutCalls = 0;
     let refreshCalls = 0;
@@ -593,4 +637,80 @@ describe('Fetch-native canonical Google Drive workspace service', () => {
     await expect(service.getAccountIdentity()).rejects.toThrow(/reconnect/i);
     expect(fetcher).not.toHaveBeenCalled();
   });
+  it('isolates binary writes across two workspace roots for the same Google account', async () => {
+    const created: Array<{ name: string; parents: string[] }> = [];
+    const uploaded: Uint8Array[] = [];
+    const fetcher = vi.fn<typeof fetch>(async (url, init) => {
+      const requestUrl = new URL(String(url));
+      if (requestUrl.pathname.endsWith('/about')) {
+        return jsonResponse({ user: { permissionId: 'google-owner-a', emailAddress: 'a@example.test' } });
+      }
+      if (requestUrl.pathname === '/drive/v3/files' && init?.method === 'POST') {
+        const item = JSON.parse(String(init.body)) as { name: string; parents: string[] };
+        created.push(item);
+        return jsonResponse({ id: 'folder-' + created.length, name: item.name, mimeType: 'application/vnd.google-apps.folder' });
+      }
+      if (requestUrl.pathname.endsWith('/files') && (!init?.method || init.method === 'GET')) {
+        return jsonResponse({ files: [] });
+      }
+      if (requestUrl.pathname.includes('/upload/drive/v3/files') && init?.method === 'POST') {
+        uploaded.push(new Uint8Array(init.body as ArrayBuffer));
+        return jsonResponse({ id: 'file-' + uploaded.length });
+      }
+      throw new Error('Unexpected Google Drive mock request: ' + requestUrl.pathname);
+    });
+
+    const options = {
+      clientId: 'system-client',
+      redirectUri: 'https://broker.example.test/oauth/callback',
+      googleAccountId: 'google-owner-a',
+      tokens: { accessToken: 'access-token' },
+      fetcher,
+    };
+    const first = new GoogleDriveWorkspaceService({ ...options, rootFolderId: 'folder-root-one' });
+    const second = new GoogleDriveWorkspaceService({ ...options, rootFolderId: 'folder-root-two' });
+    const payload = new Uint8Array([0, 255, 42, 10, 128, 0]);
+    await first.write('workspace-one/audio.bin', payload, 'application/octet-stream');
+    await second.write('workspace-two/audio.bin', payload, 'application/octet-stream');
+
+    expect(created).toEqual([
+      { name: 'workspace-one', mimeType: 'application/vnd.google-apps.folder', parents: ['folder-root-one'] },
+      { name: 'workspace-two', mimeType: 'application/vnd.google-apps.folder', parents: ['folder-root-two'] },
+    ]);
+    expect(uploaded).toHaveLength(2);
+    for (const body of uploaded) {
+      const bytes = Array.from(body);
+      expect(bytes.some((value, index) => payload.every((byte, offset) => bytes[index + offset] === byte)))
+        .toBe(true);
+    }
+  });
+
+  it('rejects directory traversal and absolute Drive paths before any API calls', async () => {
+    const fetcher = vi.fn<typeof fetch>();
+    const drive = createService(fetcher);
+    await expect(drive.write('../secret.bin', new Uint8Array([1]))).rejects.toThrow(/safe workspace-relative/i);
+    await expect(drive.read('/private.txt')).rejects.toThrow(/safe workspace-relative/i);
+    await expect(drive.delete('folder/../../secret')).rejects.toThrow(/safe workspace-relative/i);
+    await expect(drive.list('folder//secret')).rejects.toThrow(/safe workspace-relative/i);
+    await expect(drive.mkdir('C:\\\\windows')).rejects.toThrow(/safe workspace-relative/i);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('does not choose an arbitrary duplicate Drive file revision for read or delete', async () => {
+    const fetcher = vi.fn<typeof fetch>(async (url) => {
+      const requestUrl = new URL(String(url));
+      if (requestUrl.pathname.endsWith('/files')) {
+        return jsonResponse({ files: [
+          { id: 'revision-a', name: 'duplicate.bin', mimeType: 'application/octet-stream' },
+          { id: 'revision-b', name: 'duplicate.bin', mimeType: 'application/octet-stream' },
+        ] });
+      }
+      throw new Error('Unexpected provider request');
+    });
+    const drive = createService(fetcher);
+    await expect(drive.read('duplicate.bin')).rejects.toThrow(/duplicate names/i);
+    await expect(drive.delete('duplicate.bin')).rejects.toThrow(/duplicate names/i);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
 });
