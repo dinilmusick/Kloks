@@ -40,6 +40,8 @@ export interface UiSessionInput {
   readonly uiScope?: VerifiedUiWindowScope;
   /** An ephemeral, host-verified consent. Never supplied by HTTP/MCP caller. */
   readonly agentAccess?: UiTargetConsent;
+  /** Trusted live publisher verification for scoped snapshots and commands. */
+  readonly verifyPublisher?: (claim: Readonly<UiTargetClaim>) => Promise<boolean> | boolean;
   readonly env?: Record<string, unknown>;
 }
 
@@ -86,4 +88,18 @@ export async function confirmTargetConsent(
   } catch {
     return false;
   }
+}
+
+/** The live publisher must be validated separately from any agent consent. */
+export async function confirmUiPublisher(input: UiSessionInput, tab: string, origin: string): Promise<boolean> {
+  if (!input.uiScope) return true; // Legacy, unscoped publisher cannot serve scoped agent reads.
+  const scope = input.uiScope;
+  if (typeof input.verifyPublisher !== 'function') return false;
+  if (!sane(scope.sessionId) || !sane(scope.workspaceId) || !sane(scope.windowId)) return false;
+  const claim: UiTargetClaim = Object.freeze({
+    appId: input.appId, principalId: input.principalId, tabId: tab, origin,
+    sessionId: scope.sessionId, workspaceId: scope.workspaceId,
+    windowId: scope.windowId, grantId: '', permission: 'inspect' as const,
+  });
+  try { return (await input.verifyPublisher(claim)) === true; } catch { return false; }
 }
