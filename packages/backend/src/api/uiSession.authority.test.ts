@@ -51,7 +51,7 @@ describe('Kloks target-owned UI consent boundary', () => {
   });
 
   it('allows scoped inspection only while independently verified target consent is live', async () => {
-    const check = vi.fn(async () => true);
+    const check = vi.fn(async (_claim: unknown) => true);
     const input = live('inspect', check);
     database.mockResolvedValue({ rows: [document], rowCount: 1 });
     const response = await handleUiSessionRequest(request(), input);
