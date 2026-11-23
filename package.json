@@ -1,6 +1,6 @@
 {
   "name": "@ultrst-armada/kloks",
-  "version": "2.2.4",
+  "version": "3.0.13",
   "private": false,
   "publishConfig": {
     "access": "public",
@@ -297,6 +297,11 @@
       "import": "./packages/audio-midi/dist/services/index.js",
       "default": "./packages/audio-midi/dist/services/index.js"
     },
+    "./backend/storage-broker": {
+      "types": "./packages/backend/dist/storage-broker.d.ts",
+      "import": "./packages/backend/dist/storage-broker.js",
+      "default": "./packages/backend/dist/storage-broker.js"
+    },
     "./backend/storage-workspace": {
       "types": "./packages/backend/dist/storage-workspace.d.ts",
       "import": "./packages/backend/dist/storage-workspace.js",
@@ -340,6 +345,11 @@
       "types": "./packages/fod/dist/quickjs-node.d.ts",
       "import": "./packages/fod/dist/quickjs-node.js",
       "default": "./packages/fod/dist/quickjs-node.js"
+    },
+    "./backend/auth": {
+      "types": "./packages/backend/dist/auth/index.d.ts",
+      "import": "./packages/backend/dist/auth/index.js",
+      "default": "./packages/backend/dist/auth/index.js"
     }
   },
   "scripts": {
@@ -356,7 +366,7 @@
     "verify:package-exports": "node scripts/verify-package-exports.mjs"
   },
   "dependencies": {
-    "@dinilmusick/gutts": "2.2.2",
+    "@dinilmusick/gutts": "2.2.5",
     "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
     "@webcontainer/api": "^1.6.4",
     "quickjs-emscripten-core": "0.32.0",

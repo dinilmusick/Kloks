@@ -606,8 +606,9 @@ describe('canonical user storage connection security contract', () => {
       clientId: 'system-client-id',
       clientSecret: 'system-client-secret-with-sufficient-length',
       stateSecret,
-      allowedReturnOrigins: ['https://aiko.example.test', 'https://kone.example.test'],
     });
+    expect(await getGoogleDriveOAuthConfiguration(query as any))
+      .not.toHaveProperty('allowedReturnOrigins');
   });
 
   it('installs one raw 32-byte AES-256 key with an atomic nested merge', async () => {

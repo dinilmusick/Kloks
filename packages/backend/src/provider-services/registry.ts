@@ -1,13 +1,22 @@
 import type { ProviderDefinition } from './types.js';
+import { supplementalComputeProviders, getFreeComputeOffer } from './free-compute.js';
 
 /** One canonical catalog, independent of account instances and secrets. */
 const definitions: readonly ProviderDefinition[] = [
   { id: 'cloudflare', name: 'Cloudflare', category: 'deployment', status: 'ready',
     credentialModes: ['api-token'], capabilities: ['workers','pages','usage'], renewal: 'daily',
     apiImplemented: true, usageImplemented: true, docsUrl: 'https://developers.cloudflare.com/api/' },
+  { id: 'cloudflare-containers', parentId: 'cloudflare', name: 'Cloudflare Containers (Workers Paid)',
+    category: 'cloud', status: 'catalogued', credentialModes: ['api-token'],
+    capabilities: ['containers'], renewal: 'monthly', apiImplemented: false, usageImplemented: false,
+    docsUrl: 'https://developers.cloudflare.com/containers/' },
   { id: 'vercel', name: 'Vercel', category: 'deployment', status: 'ready',
     credentialModes: ['api-token'], capabilities: ['projects','deployments','usage'], renewal: 'monthly',
     apiImplemented: true, usageImplemented: true, docsUrl: 'https://vercel.com/docs/rest-api' },
+  { id: 'vercel-sandbox', parentId: 'vercel', name: 'Vercel Sandbox',
+    category: 'cloud', status: 'catalogued', credentialModes: ['api-token'],
+    capabilities: ['sandboxes'], renewal: 'monthly', apiImplemented: false, usageImplemented: false,
+    docsUrl: 'https://vercel.com/docs/vercel-sandbox' },
   { id: 'google', name: 'Google', kind: 'suite', category: 'suite', status: 'ready',
     credentialModes: ['oauth2'], capabilities: ['identity'], renewal: 'unknown',
     apiImplemented: true, usageImplemented: false, docsUrl: 'https://developers.google.com/identity' },
@@ -17,9 +26,9 @@ const definitions: readonly ProviderDefinition[] = [
   { id: 'google-drive', parentId: 'google', name: 'Google Drive', category: 'storage', status: 'ready',
     credentialModes: ['oauth2'], capabilities: ['files','folders'], renewal: 'ongoing',
     apiImplemented: true, usageImplemented: false, docsUrl: 'https://developers.google.com/workspace/drive/api' },
-  { id: 'google-cloud-run', parentId: 'google', name: 'Google Cloud Run', category: 'cloud', status: 'catalogued',
-    credentialModes: ['oauth2'], capabilities: ['services','deployments'], renewal: 'monthly',
-    apiImplemented: false, usageImplemented: false, docsUrl: 'https://cloud.google.com/run/docs' },
+  { id: 'google-cloud-run', parentId: 'google', name: 'Google Cloud Run', category: 'cloud', status: 'ready',
+    credentialModes: ['oauth2'], capabilities: ['list-services'], renewal: 'monthly',
+    apiImplemented: true, usageImplemented: false, docsUrl: 'https://cloud.google.com/run/docs' },
   { id: 'google-cloud-storage', parentId: 'google', name: 'Google Cloud Storage', category: 'storage', status: 'catalogued',
     credentialModes: ['oauth2'], capabilities: ['buckets','objects'], renewal: 'ongoing',
     apiImplemented: false, usageImplemented: false, docsUrl: 'https://cloud.google.com/storage/docs' },
@@ -53,27 +62,34 @@ const definitions: readonly ProviderDefinition[] = [
   { id: 'openrouter', name: 'OpenRouter (free models)', category: 'ai', status: 'catalogued',
     credentialModes: ['api-key'], capabilities: ['inference','models'], renewal: 'daily',
     apiImplemented: false, usageImplemented: false, docsUrl: 'https://openrouter.ai/collections/free-models' },
-  { id: 'render', name: 'Render', category: 'deployment', status: 'catalogued',
-    credentialModes: ['api-key'], capabilities: ['services','deployments'], renewal: 'monthly',
-    apiImplemented: false, usageImplemented: false, docsUrl: 'https://render.com/docs/free' },
-  { id: 'railway', name: 'Railway', category: 'deployment', status: 'catalogued',
-    credentialModes: ['api-token'], capabilities: ['projects','deployments'], renewal: 'monthly',
-    apiImplemented: false, usageImplemented: false, docsUrl: 'https://docs.railway.com/pricing/plans' },
+  { id: 'render', name: 'Render', category: 'deployment', status: 'ready',
+    credentialModes: ['api-key'], capabilities: ['list-services'], renewal: 'monthly',
+    apiImplemented: true, usageImplemented: false, docsUrl: 'https://render.com/docs/free' },
+  { id: 'railway', name: 'Railway', category: 'deployment', status: 'ready',
+    credentialModes: ['api-token'], capabilities: ['account-identity'], renewal: 'monthly',
+    apiImplemented: true, usageImplemented: false, docsUrl: 'https://docs.railway.com/pricing/plans' },
+  { id: 'koyeb', name: 'Koyeb Free Instance', category: 'cloud', status: 'catalogued',
+    credentialModes: ['api-token'], capabilities: ['instances','services'], renewal: 'ongoing',
+    apiImplemented: false, usageImplemented: false, docsUrl: 'https://www.koyeb.com/docs' },
+  { id: 'google-compute-engine', parentId: 'google', name: 'Google Compute Engine', category: 'cloud', status: 'catalogued',
+    credentialModes: ['oauth2'], capabilities: ['instances'], renewal: 'monthly',
+    apiImplemented: false, usageImplemented: false, docsUrl: 'https://cloud.google.com/compute/docs' },
   { id: 'oracle-cloud', name: 'Oracle Cloud Always Free', category: 'cloud', status: 'catalogued',
     credentialModes: ['api-key'], capabilities: ['instances'], renewal: 'ongoing',
     apiImplemented: false, usageImplemented: false, docsUrl: 'https://www.oracle.com/cloud/free/' },
   { id: 'replit', name: 'Replit', category: 'developer', status: 'catalogued',
     credentialModes: ['api-token'], capabilities: ['development'], renewal: 'unknown',
     apiImplemented: false, usageImplemented: false, docsUrl: 'https://docs.replit.com/' },
-  { id: 'fly', name: 'Fly.io (one-time trial)', category: 'cloud', status: 'excluded',
-    credentialModes: ['api-token'], capabilities: ['machines'], renewal: 'trial',
-    apiImplemented: false, usageImplemented: false, docsUrl: 'https://fly.io/docs/about/free-trial/' },
+  { id: 'fly', name: 'Fly.io (nonrenewable trial)', category: 'cloud', status: 'ready',
+    credentialModes: ['api-token'], capabilities: ['list-apps'], renewal: 'trial',
+    apiImplemented: true, usageImplemented: false, docsUrl: 'https://fly.io/docs/about/free-trial/' },
   { id: 'openai', name: 'OpenAI API', category: 'ai', status: 'excluded',
     credentialModes: ['api-key'], capabilities: ['inference'], renewal: 'unknown',
     apiImplemented: false, usageImplemented: false, docsUrl: 'https://platform.openai.com/docs' },
   { id: 'xai', name: 'xAI Grok API', category: 'ai', status: 'excluded',
     credentialModes: ['api-key'], capabilities: ['inference'], renewal: 'unknown',
     apiImplemented: false, usageImplemented: false, docsUrl: 'https://docs.x.ai/' },
+  ...supplementalComputeProviders,
 ];
 const byId = new Map(definitions.map(def => [def.id, def]));
 const aliases: Record<string, string> = {
@@ -90,7 +106,9 @@ export function resolveProviderServiceId(id: string): string {
 }
 export function getProviderService(id: string): ProviderDefinition | undefined {
   const item = byId.get(resolveProviderServiceId(id));
-  return item && { ...item, credentialModes: [...item.credentialModes], capabilities: [...item.capabilities] };
+  const freeCompute = item && getFreeComputeOffer(item.id);
+  return item && { ...item, ...(freeCompute ? { freeCompute } : {}),
+    credentialModes: [...item.credentialModes], capabilities: [...item.capabilities] };
 }
 export function listProviderServices(category?: ProviderDefinition['category']): ProviderDefinition[] {
   return definitions.filter(item => !category || item.category === category)

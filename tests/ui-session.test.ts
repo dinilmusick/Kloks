@@ -10,6 +10,13 @@ const revision = '63599882-203c-43e1-a9c7-60322e1507b1';
 const endpoint = 'https://example.test/api/ui-session/' + tab;
 const owner = { appId: 'aiko', principalId: 'luth-user' };
 const snapshot = { version: 1, components: [{ id: 'tiles', actions: ['select'] }] };
+const uiScope = { sessionId: 'verified-luth-session', workspaceId: 'workspace-1', windowId: 'window-1' };
+const verifiedOwner = {
+  ...owner, uiScope, agentAccess: {
+    ...uiScope, grantId: 'approved-generation', tabId: tab,
+    permission: 'action' as const, verify: async () => true,
+  },
+};
 
 function post(operation: string, body: unknown, origin?: string): Request {
   return new Request(endpoint + '/' + operation, {
@@ -31,20 +38,20 @@ it('queues only an advertised action for the same user, tab, and revision', asyn
   db.mockResolvedValueOnce({ rows: [{ revision }], rowCount: 1 });
   const response = await handleUiSessionRequest(post('action', {
     revision, componentId: 'tiles', controlId: 'select', payload: 'first',
-  }), owner);
+  }), verifiedOwner);
   expect(response?.status).toBe(202);
-  expect(db.mock.calls[0]?.[1]).toEqual(['aiko:https://example.test', 'luth-user', tab, revision]);
+  expect(db.mock.calls[0]?.[1]).toEqual([JSON.stringify(['aiko', 'https://example.test', 'verified-luth-session', 'workspace-1', 'window-1']), 'luth-user', tab, revision]);
   expect(JSON.parse(String(db.mock.calls[1]?.[1]?.[4]))).toMatchObject({
     revision, componentId: 'tiles', controlId: 'select', payload: 'first',
   });
 
   db.mockResolvedValueOnce({ rows: [{ snapshot }], rowCount: 1 });
-  expect((await handleUiSessionRequest(post('action', { revision, componentId: 'tiles', controlId: 'setState' }), owner))?.status).toBe(409);
+  expect((await handleUiSessionRequest(post('action', { revision, componentId: 'tiles', controlId: 'setState' }), verifiedOwner))?.status).toBe(409);
   expect(db).toHaveBeenCalledTimes(3);
 });
 
 it('returns unavailable when a tab is unknown or expired', async () => {
   db.mockResolvedValueOnce({ rows: [], rowCount: 0 });
-  expect((await handleUiSessionRequest(new Request(endpoint), owner))?.status).toBe(404);
+  expect((await handleUiSessionRequest(new Request(endpoint), verifiedOwner))?.status).toBe(404);
   expect(db.mock.calls[0]?.[0]).toContain('expires_at>now()');
 });
