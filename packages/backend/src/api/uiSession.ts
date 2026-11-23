@@ -1,4 +1,9 @@
 import { queryUnifiedDb } from '../core/unifiedDb.js';
+import {
+  confirmTargetConsent, confirmUiPublisher, targetConsentClaim,
+  uiSessionNamespace, type UiSessionInput,
+} from './uiSessionAuthority.js';
+export type { UiSessionInput, UiTargetClaim, UiTargetConsent, VerifiedUiWindowScope } from './uiSessionAuthority.js';
 
 const prefix = '/api/ui-session/';
 const idPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -11,12 +16,6 @@ type SessionRow = {
   command: unknown;
   status: 'queued' | 'running' | 'succeeded' | 'failed' | null;
   updatedAt: string;
-};
-
-type UiSessionInput = {
-  appId: string;
-  principalId: string;
-  env?: Record<string, unknown>;
 };
 
 const table = `CREATE TABLE IF NOT EXISTS ultrst_ui_sessions (
@@ -97,7 +96,23 @@ export async function handleUiSessionRequest(request: Request, input: UiSessionI
   }
   const origin = request.headers.get('Origin');
   if (origin && origin !== url.origin) return respond({ error: 'Cross-origin session access denied' }, 403);
-  const scope = [input.appId + ':' + url.origin, input.principalId, tab];
+  const namespace = uiSessionNamespace(input, url.origin);
+  if (!namespace) return respond({ error: 'Invalid trusted UI session scope' }, 403);
+  const scope = [namespace, input.principalId, tab];
+  const agentRead = request.method === 'GET' && !operation;
+  const agentAction = request.method === 'POST' && operation === 'action';
+  const publisherRequest = (request.method === 'POST' && operation === 'sync') ||
+    (request.method === 'DELETE' && !operation);
+  const claim = (agentRead || agentAction)
+    ? targetConsentClaim(input, tab, url.origin, agentAction ? 'action' : 'inspect') : null;
+  // Never allow raw authenticated HTTP or MCP to obtain a snapshot/queue an
+  // action. The server must independently verify the live consent generation.
+  if ((agentRead || agentAction) && !(await confirmTargetConsent(input, claim))) {
+    return respond({ error: 'Live UI consent is required' }, 403);
+  }
+  if (publisherRequest && !(await confirmUiPublisher(input, tab, url.origin))) {
+    return respond({ error: 'Live UI publisher scope is required' }, 403);
+  }
   const run = query(input);
   const active = 'scope=$1 AND principal=$2 AND tab=$3 AND expires_at>now()';
 
@@ -105,6 +120,7 @@ export async function handleUiSessionRequest(request: Request, input: UiSessionI
     if (request.method === 'GET' && !operation) {
       const { rows: [row] } = await run(`SELECT revision, snapshot, command->>'id' AS "commandId", status,
         updated_at AS "updatedAt" FROM ultrst_ui_sessions WHERE ${active}`, scope);
+      if (!(await confirmTargetConsent(input, claim))) return respond({ error: 'UI consent was revoked' }, 403);
       return row ? respond({ session: row }) : respond({ error: 'UI session is unavailable or expired' }, 404);
     }
     if (request.method === 'DELETE' && !operation) {
@@ -122,11 +138,15 @@ export async function handleUiSessionRequest(request: Request, input: UiSessionI
       if (!row || !advertised(row.snapshot, componentId, controlId)) {
         return respond({ error: 'The action is unavailable for this snapshot' }, 409);
       }
+      if (!(await confirmTargetConsent(input, claim))) return respond({ error: 'UI consent was revoked' }, 403);
       const id = crypto.randomUUID();
       const command = { id, revision: body.revision, componentId, controlId, payload };
       const result = await run(`UPDATE ultrst_ui_sessions SET command=$5, status='queued'
         WHERE ${active} AND revision=$4 AND (status IS NULL OR status IN ('succeeded','failed'))
         RETURNING revision`, [...scope, body.revision, JSON.stringify(command)]);
+      // This is a queued receipt, not a terminal action result. The window
+      // consumer must independently reject delivery if its consent was revoked.
+      if (!(await confirmTargetConsent(input, claim))) return respond({ error: 'UI consent was revoked' }, 403);
       return result.rowCount ? respond({ actionId: id }, 202) : respond({ error: 'Stale or busy UI session' }, 409);
     }
 
@@ -146,6 +166,9 @@ export async function handleUiSessionRequest(request: Request, input: UiSessionI
     [...scope, body.revision, JSON.stringify(body.snapshot)]);
     const { rows: [delivery] } = await run(`UPDATE ultrst_ui_sessions SET status='running'
       WHERE ${active} AND status='queued' RETURNING command`, scope);
+    if (!(await confirmUiPublisher(input, tab, url.origin))) {
+      return respond({ error: 'UI publisher scope was revoked' }, 403);
+    }
     return respond({ command: delivery?.command ?? null });
   } catch {
     return respond({ error: 'UI session storage unavailable' }, 503);
