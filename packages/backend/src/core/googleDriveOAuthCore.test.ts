@@ -138,7 +138,9 @@ describe('central Google Drive broker intent and replay contract', () => {
     const input = { state: req.state, nonceCookie: req.nonce, callbackOrigin: BROKER, code: 'provider-code' };
     await expect(completeGoogleDriveAuthorizationCallback({ ...input, nonceCookie: 'wrong' }, store.query, luth()))
       .rejects.toThrow(/nonce validation failed/i);
-    await expect(completeGoogleDriveAuthorizationCallback({ ...input, state: req.state.slice(0, -1) + 'x' }, store.query, luth()))
+    const [signedPayload, signature] = req.state.split('.');
+    const forgedState = signedPayload + '.' + (signature[0] === 'A' ? 'B' : 'A') + signature.slice(1);
+    await expect(completeGoogleDriveAuthorizationCallback({ ...input, state: forgedState }, store.query, luth()))
       .rejects.toThrow(/signature is invalid/i);
     await expect(completeGoogleDriveAuthorizationCallback({ ...input, code: '' }, store.query, luth()))
       .rejects.toThrow(/code is required/i);
