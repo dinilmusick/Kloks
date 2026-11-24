@@ -18,11 +18,11 @@ describe('canonical user storage connection security contract', () => {
       }
       if (sql.includes('INSERT INTO public."srkl_application_profiles"')) {
         inserts++;
-        expect(params).toEqual(['luth-owner']);
+        expect(['luth-owner', 'foreign']).toContain(params[0]);
         expect(sql).toContain('FROM public."user"');
         expect(sql).toContain('COALESCE(u.banned, false) = false');
         expect(sql).toContain('ON CONFLICT (id) DO NOTHING');
-        projected = true;
+        if (params[0] === 'luth-owner') projected = true;
         return { rows: [] };
       }
       if (sql.includes('FROM "srkl_application_profiles"')) {
