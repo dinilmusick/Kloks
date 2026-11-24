@@ -56,6 +56,32 @@ function isMissingProfileRelation(error: unknown): boolean {
     && /(?:relation|table).*(?:does not exist|not found)|schema cache.*(?:relation|table)/i.test(value.message);
 }
 
+/** Writes use the same profile source the verified owner actually has.
+ * The server-owned Luth projection is created through Kloks storageConnectionCore
+ * before this lookup, never by taking an identity from client JSON.
+ */
+async function writableWorkspaceUser(
+  userId: string, env?: Record<string, unknown>,
+): Promise<{ user: Record<string, any>; table: '"ultrst-users"' | '"srkl_application_profiles"' }> {
+  try {
+    const canonical = await queryUnifiedDb(
+      'SELECT * FROM "ultrst-users" WHERE id = $1 LIMIT 1', [userId], env,
+    );
+    if (canonical.rows[0]) return { user: canonical.rows[0], table: '"ultrst-users"' };
+  } catch (error) {
+    if (!isMissingProfileRelation(error)) throw error;
+  }
+  try {
+    const legacy = await queryUnifiedDb(
+      'SELECT * FROM "srkl_application_profiles" WHERE id = $1 LIMIT 1', [userId], env,
+    );
+    if (legacy.rows[0]) return { user: legacy.rows[0], table: '"srkl_application_profiles"' };
+  } catch (error) {
+    if (!isMissingProfileRelation(error)) throw error;
+  }
+  throw new Error('Verified Luth user has no canonical workspace profile.');
+}
+
 /**
  * Resolve a workspace only within the supplied authenticated owner context.
  * The owner ID must come from the server's verified Luth principal, never from
@@ -179,9 +205,7 @@ export async function createWorkspace(userId: string, wsData: any, env?: Record<
     userId,
     (sql, params) => queryUnifiedDb(sql, params, env),
   );
-  const uRes = await queryUnifiedDb(`SELECT * FROM "ultrst-users" WHERE id = $1`, [userId], env);
-  const user = uRes.rows[0];
-  if (!user) throw new Error('User account not found.');
+  const { user, table } = await writableWorkspaceUser(userId, env);
 
   const profiles = typeof user.app_profiles === 'string' ? JSON.parse(user.app_profiles) : (user.app_profiles || {});
   const appId = workspaceAppId(env);
@@ -287,7 +311,7 @@ export async function createWorkspace(userId: string, wsData: any, env?: Record<
   workspaces.push(newWs);
   app.workspaces = workspaces;
   app.activeWorkspaceId = wsId;
-  await queryUnifiedDb(`UPDATE "ultrst-users" SET app_profiles = $1, updated_at = NOW() WHERE id = $2`, [JSON.stringify(profiles), user.id], env);
+  await queryUnifiedDb(`UPDATE ${table} SET app_profiles = $1, updated_at = NOW() WHERE id = $2`, [JSON.stringify(profiles), user.id], env);
 
   try {
     if (storageProvider !== 'local_fs' && !connection) {
@@ -302,7 +326,7 @@ export async function createWorkspace(userId: string, wsData: any, env?: Record<
       ? (app.workspaces[0]?.id || null)
       : app.activeWorkspaceId;
     await queryUnifiedDb(
-      `UPDATE "ultrst-users" SET app_profiles = $1, updated_at = NOW() WHERE id = $2`,
+      `UPDATE ${table} SET app_profiles = $1, updated_at = NOW() WHERE id = $2`,
       [JSON.stringify(profiles), user.id],
       env,
     );
@@ -318,9 +342,7 @@ export async function updateWorkspace(userId: string, params: any, env?: Record<
     userId,
     (sql, params) => queryUnifiedDb(sql, params, env),
   );
-  const uRes = await queryUnifiedDb(`SELECT * FROM "ultrst-users" WHERE id = $1`, [userId], env);
-  const user = uRes.rows[0];
-  if (!user) throw new Error('User not found.');
+  const { user, table } = await writableWorkspaceUser(userId, env);
 
   const profiles = typeof user.app_profiles === 'string' ? JSON.parse(user.app_profiles) : (user.app_profiles || {});
   const app = appProfile(profiles, workspaceAppId(env));
@@ -353,7 +375,7 @@ export async function updateWorkspace(userId: string, params: any, env?: Record<
     Object.assign(match, safeUpdates, { updatedAt: new Date().toISOString() });
   }
 
-  await queryUnifiedDb(`UPDATE "ultrst-users" SET app_profiles = $1, updated_at = NOW() WHERE id = $2`, [JSON.stringify(profiles), user.id], env);
+  await queryUnifiedDb(`UPDATE ${table} SET app_profiles = $1, updated_at = NOW() WHERE id = $2`, [JSON.stringify(profiles), user.id], env);
   return { success: true, workspace: match, workspaces };
 }
 
@@ -364,9 +386,7 @@ export async function deleteWorkspace(userId: string, wsId: string, env?: Record
     userId,
     (sql, params) => queryUnifiedDb(sql, params, env),
   );
-  const uRes = await queryUnifiedDb(`SELECT * FROM "ultrst-users" WHERE id = $1`, [userId], env);
-  const user = uRes.rows[0];
-  if (!user) throw new Error('User not found.');
+  const { user, table } = await writableWorkspaceUser(userId, env);
 
   const profiles = typeof user.app_profiles === 'string' ? JSON.parse(user.app_profiles) : (user.app_profiles || {});
   const app = appProfile(profiles, workspaceAppId(env));
@@ -395,6 +415,6 @@ export async function deleteWorkspace(userId: string, wsId: string, env?: Record
     delete app.workspace_data[wsId];
   }
 
-  await queryUnifiedDb(`UPDATE "ultrst-users" SET app_profiles = $1, updated_at = NOW() WHERE id = $2`, [JSON.stringify(profiles), user.id], env);
+  await queryUnifiedDb(`UPDATE ${table} SET app_profiles = $1, updated_at = NOW() WHERE id = $2`, [JSON.stringify(profiles), user.id], env);
   return { success: true, workspaces: app.workspaces };
 }

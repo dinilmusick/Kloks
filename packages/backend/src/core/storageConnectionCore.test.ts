@@ -9,6 +9,35 @@ import {
 import { getGoogleDriveOAuthConfiguration, getOrCreateStorageConnectionEncryptionKey, getStorageConnectionEncryptionKey } from './systemCredentialsCore.js';
 
 describe('canonical user storage connection security contract', () => {
+  it('projects an existing Luth account into an owner-only workspace profile without legacy users', async () => {
+    let projected = false;
+    let inserts = 0;
+    const query = async (sql: string, params: unknown[] = []) => {
+      if (sql.includes('"ultrst-users"')) {
+        throw Object.assign(new Error('relation "ultrst-users" does not exist'), { code: '42P01' });
+      }
+      if (sql.includes('INSERT INTO public."srkl_application_profiles"')) {
+        inserts++;
+        expect(['luth-owner', 'foreign']).toContain(params[0]);
+        expect(sql).toContain('FROM public."user"');
+        expect(sql).toContain('COALESCE(u.banned, false) = false');
+        expect(sql).toContain('ON CONFLICT (id) DO NOTHING');
+        if (params[0] === 'luth-owner') projected = true;
+        return { rows: [] };
+      }
+      if (sql.includes('FROM "srkl_application_profiles"')) {
+        return { rows: projected && params[0] === 'luth-owner' ? [{
+          id: 'luth-owner', email: 'owner@example.test', app_profiles: {},
+        }] : [] };
+      }
+      return { rows: [] };
+    };
+    await expect(listUserStorageConnections('luth-owner', query as any)).resolves.toEqual([]);
+    expect(inserts).toBeGreaterThan(0);
+    await expect(listUserStorageConnections('foreign', query as any)).resolves.toEqual([]);
+    expect(projected).toBe(true);
+  });
+
   it('migrates legacy app profiles and workspace references without replacing canonical fields', async () => {
     let canonicalProfiles: Record<string, any> = {
       aiko: {
