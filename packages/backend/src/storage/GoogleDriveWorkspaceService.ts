@@ -184,7 +184,11 @@ export class GoogleDriveWorkspaceService {
     url.searchParams.set('redirect_uri', options.redirectUri);
     url.searchParams.set('response_type', 'code');
     url.searchParams.set('access_type', 'offline');
-    url.searchParams.set('prompt', 'consent');
+    // New connections must show Google's account chooser, not preselect an email.
+    // Re-consent preserves offline refresh-token issuance for an account that
+    // previously granted access to this OAuth client. Saved connections bypass
+    // this new-connection flow when reused by another workspace.
+    url.searchParams.set('prompt', 'select_account consent');
     url.searchParams.set('include_granted_scopes', 'true');
     url.searchParams.set('scope', requestedScopes.join(' '));
     url.searchParams.set('state', state);

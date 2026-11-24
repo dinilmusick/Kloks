@@ -99,6 +99,8 @@ describe('central Google Drive broker intent and replay contract', () => {
     expect(url.searchParams.get('code_challenge')).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(url.searchParams.get('state')).toBe(req.state);
     expect(url.searchParams.get('scope')).toBe('https://www.googleapis.com/auth/drive');
+    expect(url.searchParams.get('prompt')).toBe('select_account consent');
+    expect(url.searchParams.has('login_hint')).toBe(false);
     const verified = await verifyGoogleDriveAuthorizationState({
       state: req.state, nonceCookie: req.nonce, callbackOrigin: BROKER,
     }, store.query, luth());

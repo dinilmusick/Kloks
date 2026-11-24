@@ -40,6 +40,9 @@ describe('Fetch-native canonical Google Drive workspace service', () => {
     expect(url.searchParams.get('scope')).toBe(GOOGLE_DRIVE_WORKSPACE_SCOPE);
     expect(url.searchParams.get('state')).toBe('signed-state');
     expect(url.searchParams.get('access_type')).toBe('offline');
+    expect(url.searchParams.get('prompt')).toBe('select_account consent');
+    expect(url.searchParams.has('login_hint')).toBe(false);
+    expect(url.searchParams.get('include_granted_scopes')).toBe('true');
     expect(url.searchParams.get('code_challenge')).toBe(challenge);
     expect(url.searchParams.get('code_challenge_method')).toBe('S256');
     expect(url.searchParams.get('client_secret')).toBeNull();
