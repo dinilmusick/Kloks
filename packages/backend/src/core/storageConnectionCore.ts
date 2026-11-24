@@ -557,7 +557,7 @@ async function findUserRecord(userId: string, query: StorageQuery): Promise<{
       `INSERT INTO public."srkl_application_profiles"
          (id, email, username, name, role, app_profiles)
        SELECT u.id, u.email,
-              left(coalesce(nullif(u.username, ''), 'luth_' || u.id), 255),
+              left(coalesce(nullif(u.username, ''), 'luth_' || u.id), 128),
               left(coalesce(nullif(u.name, ''), u.email), 255),
               'user', '{}'::jsonb
        FROM public."user" AS u
