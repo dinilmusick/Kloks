@@ -42,7 +42,9 @@ async function resolveUserRow(userId?: string, env?: Record<string, unknown>) {
       [userId],
       env,
     );
-    if (canonical.rows.length > 0) return canonical.rows[0];
+    if (canonical.rows.length > 0) return {
+      ...canonical.rows[0], __profileTable: '"ultrst-users"' as const,
+    };
   } catch (error) {
     const value = error as { code?: unknown; message?: unknown };
     const missing = value?.code === '42P01' || value?.code === 'PGRST205'
@@ -55,7 +57,9 @@ async function resolveUserRow(userId?: string, env?: Record<string, unknown>) {
     [userId],
     env,
   );
-  return legacy.rows[0] || null;
+  return legacy.rows[0] ? {
+    ...legacy.rows[0], __profileTable: '"srkl_application_profiles"' as const,
+  } : null;
 }
 
 export async function loadWorkspaceData(userId?: string, workspaceId?: string, env?: Record<string, unknown>) {
@@ -85,7 +89,7 @@ export async function loadWorkspaceData(userId?: string, workspaceId?: string, e
               profiles.depm.workspace_data[workspaceId] = parsed;
               data = parsed;
               await queryUnifiedDb(
-                `UPDATE "ultrst-users" SET app_profiles = $1, updated_at = NOW() WHERE id = $2`,
+                `UPDATE ${user.__profileTable} SET app_profiles = $1, updated_at = NOW() WHERE id = $2`,
                 [JSON.stringify(profiles), user.id],
                 env
               );
@@ -176,7 +180,7 @@ export async function saveWorkspaceData(
   }
 
   await queryUnifiedDb(
-    `UPDATE "ultrst-users" SET app_profiles = $1, updated_at = NOW() WHERE id = $2`,
+    `UPDATE ${user.__profileTable} SET app_profiles = $1, updated_at = NOW() WHERE id = $2`,
     [JSON.stringify(profiles), user.id],
     env
   );
