@@ -54,7 +54,7 @@ export async function verifyLuthMcpAccessToken(
     if (resource.protocol !== 'https:' || resource.origin !== expectedResource ||
         resource.username || resource.password) return null;
   } catch { return null; }
-  const token = bearer.trim().replace(/^Bearer\\s+/i, '');
+  const token = bearer.trim().replace(/^Bearer\s+/i, '');
   const parts = token.split('.');
   if (parts.length !== 3 || parts.some(part => !part)) return null;
   try {
@@ -65,7 +65,7 @@ export async function verifyLuthMcpAccessToken(
         !Number.isFinite(payload.exp) || payload.exp <= Date.now() / 1000 ||
         (typeof payload.nbf === 'number' && payload.nbf > Date.now() / 1000)) return null;
     const audiences = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
-    if (!audiences.includes(resource.href.replace(/\\/$/, ''))) return null;
+    if (!audiences.includes(resource.href.replace(/\/$/, ''))) return null;
     // Never treat locally parsed JWT claims as identity. UserInfo performs
     // authoritative validation of the exact token before returning a principal.
     return await verifyLuthOAuthAccessToken(token, transport);
