@@ -273,6 +273,58 @@ describe('Luth-owned Google Drive workspace profile fallback', () => {
       .some(([sql]) => String(sql).startsWith('UPDATE "ultrst-users"'))).toBe(false);
   });
 
+  it('creates two independently rooted Google Drive workspaces on the same Luth-owned connection', async () => {
+    let profiles: Record<string, any> = {};
+    const connection = { id: 'drive-1', provider: 'google_drive', enabled: true, label: 'Drive' };
+    const rootIds: string[] = [];
+    workspaceMocks.listUserStorageConnections.mockResolvedValue([connection]);
+    workspaceMocks.resolveUserStorageConnectionSecret.mockResolvedValue(connection);
+    workspaceMocks.createGoogleDriveWorkspaceClient.mockImplementation(
+      async (ownerId: string, connectionId: string, _query: unknown, rootId: string) => {
+        expect(ownerId).toBe('owner-1');
+        expect(connectionId).toBe('drive-1');
+        rootIds.push(rootId);
+        return {
+          getAccountIdentity: async () => ({ accountId: 'google-account' }),
+          selectRootFolder: async () => ({ id: rootId, name: 'Folder ' + rootId }),
+        };
+      },
+    );
+    workspaceMocks.queryUnifiedDb.mockImplementation(async (sql: string, params: unknown[] = []) => {
+      if (sql.includes('"ultrst-users"')) {
+        throw Object.assign(new Error('relation "ultrst-users" does not exist'), { code: '42P01' });
+      }
+      if (sql.startsWith('SELECT') && sql.includes('"srkl_application_profiles"')) {
+        return { rows: params[0] === 'owner-1' ? [
+          { id: 'owner-1', username: 'owner', app_profiles: profiles },
+        ] : [] };
+      }
+      if (sql.startsWith('UPDATE "srkl_application_profiles"')) {
+        profiles = JSON.parse(String(params[0]));
+        return { rows: [{ id: 'owner-1' }] };
+      }
+      return { rows: [] };
+    });
+
+    for (const rootId of ['root-a', 'root-b']) {
+      const created = await createWorkspace('owner-1', {
+        name: 'Studio ' + rootId, storageProvider: 'google_drive',
+        storageConnectionId: 'drive-1', googleRootFolderId: rootId,
+      }, { WORKSPACE_APP_ID: 'aiko' });
+      expect(created.workspace).toMatchObject({
+        storageProvider: 'google_drive',
+        storageConnectionId: 'drive-1',
+        googleRootFolderId: rootId,
+      });
+    }
+    expect(rootIds).toEqual(['root-a', 'root-b']);
+    expect(profiles.aiko.workspaces).toHaveLength(2);
+    expect(profiles.aiko.workspaces.map((w: any) => w.googleRootFolderId))
+      .toEqual(['root-a', 'root-b']);
+    expect(connection).not.toHaveProperty('googleRootFolderId');
+    expect(workspaceMocks.syncWorkspaceCreateToBucket).toHaveBeenCalledTimes(2);
+  });
+
   it('never provisions or mutates another identity without an existing Luth profile', async () => {
     workspaceMocks.queryUnifiedDb.mockImplementation(async (sql: string) => {
       if (sql.includes('"ultrst-users"')) {
