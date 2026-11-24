@@ -1,0 +1,28 @@
+name: verify-kloks-3-0-16-integrity
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - run: |
+          set -euo pipefail
+          mkdir -p /tmp/kloks
+          npm pack @ultrst-armada/kloks@3.0.16 --silent --pack-destination /tmp/kloks
+          tgz="$(find /tmp/kloks -name '*.tgz' -print -quit)"
+          test -n "$tgz"
+          sha512="$(openssl dgst -sha512 -binary "$tgz" | base64 -w0)"
+          sha1="$(sha1sum "$tgz" | cut -d' ' -f1)"
+          printf 'sha512-%s\n' "$sha512"
+          printf 'sha1-%s\n' "$sha1"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kloks-3-0-16-tarball
+          path: /tmp/kloks/*.tgz
