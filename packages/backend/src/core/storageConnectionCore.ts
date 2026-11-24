@@ -547,6 +547,42 @@ async function findUserRecord(userId: string, query: StorageQuery): Promise<{
     if (!isMissingOptionalProfileTable(error)) throw error;
     // SRKL is optional for applications that use the shared storage service.
   }
+  // The official Luth user table is the identity authority. Some current
+  // deployments no longer contain "ultrst-users", and new Luth accounts have
+  // no SRKL compatibility profile yet. Project only an existing, non-banned
+  // Luth user by exact ID; never create an account from a caller-provided email
+  // or overwrite a legacy workspace/connection profile.
+  try {
+    await query(
+      `INSERT INTO public."srkl_application_profiles"
+         (id, email, username, name, role, app_profiles)
+       SELECT u.id, u.email,
+              left(coalesce(nullif(u.username, ''), 'luth_' || u.id), 255),
+              left(coalesce(nullif(u.name, ''), u.email), 255),
+              'user', '{}'::jsonb
+       FROM public."user" AS u
+       WHERE u.id = $1 AND COALESCE(u.banned, false) = false
+       ON CONFLICT (id) DO NOTHING`,
+      [userId],
+    );
+    const projected = await query(
+      'SELECT id, email, app_profiles FROM "srkl_application_profiles" WHERE id = $1 LIMIT 1',
+      [userId],
+    );
+    if (projected.rows[0]) {
+      return {
+        id: String(projected.rows[0].id),
+        email: String(projected.rows[0].email || '') || undefined,
+        profiles: parseProfiles(projected.rows[0].app_profiles),
+        source: 'srkl_application_profiles',
+        needsProfileMerge: false,
+      };
+    }
+  } catch (error) {
+    if (!isMissingOptionalProfileTable(error)) throw error;
+    // Older installations without the Luth projection tables retain their
+    // historical behavior. No implicit local user record is fabricated.
+  }
   return null;
 }
 
