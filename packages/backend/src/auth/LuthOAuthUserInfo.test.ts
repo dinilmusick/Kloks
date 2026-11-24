@@ -39,7 +39,7 @@ describe('MCP audience-bound Luth OAuth verification', () => {
   const resource = 'https://aiko.example.test';
   function token(claims: Record<string, unknown>): string {
     const encode = (value: Record<string, unknown>) =>
-      btoa(JSON.stringify(value)).replace(/=/g, '').replace(/\\+/g, '-').replace(/\\//g, '_');
+      btoa(JSON.stringify(value)).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
     return encode({ alg: 'RS256', typ: 'at+jwt' }) + '.' +
       encode({ iss: new URL('/api/auth', DEFAULT_LUTH_URL).href,
         aud: [resource, 'https://luth.example.test/api/auth/oauth2/userinfo'],
