@@ -31,3 +31,35 @@ describe('canonical Luth bearer for external resource servers', () => {
     }
   });
 });
+
+import { DEFAULT_LUTH_URL } from '@dinilmusick/gutts/auth';
+import { verifyLuthMcpAccessToken } from './LuthOAuthUserInfo.js';
+
+describe('MCP audience-bound Luth OAuth verification', () => {
+  const resource = 'https://aiko.example.test';
+  function token(claims: Record<string, unknown>): string {
+    const encode = (value: Record<string, unknown>) =>
+      btoa(JSON.stringify(value)).replace(/=/g, '').replace(/\\+/g, '-').replace(/\\//g, '_');
+    return encode({ alg: 'RS256', typ: 'at+jwt' }) + '.' +
+      encode({ iss: new URL('/api/auth', DEFAULT_LUTH_URL).href,
+        aud: [resource, 'https://luth.example.test/api/auth/oauth2/userinfo'],
+        exp: Math.floor(Date.now() / 1000) + 300, ...claims }) + '.signature';
+  }
+  it('accepts only a valid-resource JWT after official live UserInfo confirms identity', async () => {
+    const transport = vi.fn(async () => Response.json({sub:'alice', email:'a@example.test'})) as unknown as typeof fetch;
+    expect(await verifyLuthMcpAccessToken(token({}), resource, transport))
+      .toMatchObject({id:'alice',email:'a@example.test'});
+    expect(transport).toHaveBeenCalledOnce();
+  });
+  it('rejects other audiences, expired grants and opaque tokens without calling UserInfo', async () => {
+    const transport = vi.fn(async () => Response.json({sub:'alice',email:'a@example.test'})) as unknown as typeof fetch;
+    expect(await verifyLuthMcpAccessToken(token({aud:'https://other.example.test'}), resource, transport)).toBeNull();
+    expect(await verifyLuthMcpAccessToken(token({exp:1}), resource, transport)).toBeNull();
+    expect(await verifyLuthMcpAccessToken('opaque-token-value-12345', resource, transport)).toBeNull();
+    expect(transport).not.toHaveBeenCalled();
+  });
+  it('requires Luth to accept the precise access token even when audience matches', async () => {
+    expect(await verifyLuthMcpAccessToken(token({}), resource,
+      (async () => new Response('revoked',{status:401})) as typeof fetch)).toBeNull();
+  });
+});
