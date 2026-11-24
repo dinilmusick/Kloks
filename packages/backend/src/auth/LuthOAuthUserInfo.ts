@@ -35,3 +35,39 @@ export async function verifyLuthOAuthAccessToken(
     };
   } catch { return null; }
 }
+
+
+/**
+ * MCP resource-server verification. Luth's live UserInfo MUST first authenticate
+ * the exact bearer (including revocation/expiry), then this layer binds that
+ * verified token to the intended resource audience. Opaque app tokens fail
+ * closed: external MCP clients must request an RFC 8707 resource at Luth.
+ */
+export async function verifyLuthMcpAccessToken(
+  bearer: string,
+  expectedResource: string,
+  transport: typeof fetch = fetch,
+): Promise<OfficialLuthUser | null> {
+  let resource: URL;
+  try {
+    resource = new URL(expectedResource);
+    if (resource.protocol !== 'https:' || resource.origin !== expectedResource ||
+        resource.username || resource.password) return null;
+  } catch { return null; }
+  const token = bearer.trim().replace(/^Bearer\s+/i, '');
+  const parts = token.split('.');
+  if (parts.length !== 3 || parts.some(part => !part)) return null;
+  try {
+    const payloadSegment = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const payload = JSON.parse(atob(payloadSegment.padEnd(Math.ceil(payloadSegment.length / 4) * 4, '='))) as Record<string, unknown>;
+    const issuer = new URL('/api/auth', DEFAULT_LUTH_URL).href;
+    if (payload.iss !== issuer || typeof payload.exp !== 'number' ||
+        !Number.isFinite(payload.exp) || payload.exp <= Date.now() / 1000 ||
+        (typeof payload.nbf === 'number' && payload.nbf > Date.now() / 1000)) return null;
+    const audiences = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
+    if (!audiences.includes(resource.href.replace(/\/$/, ''))) return null;
+    // Never treat locally parsed JWT claims as identity. UserInfo performs
+    // authoritative validation of the exact token before returning a principal.
+    return await verifyLuthOAuthAccessToken(token, transport);
+  } catch { return null; }
+}
