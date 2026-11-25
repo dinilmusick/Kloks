@@ -1072,11 +1072,7 @@ export async function completeGoogleDriveAuthorization(
   if (!userId?.trim()) throw new Error('A verified Luth user is required to connect Google Drive.');
   const system = await getSystemGoogleOAuthConfiguration(query);
   const tokens = await GoogleDriveWorkspaceService.exchangeAuthorizationCode(
-    {
-      clientId: system.clientId,
-      clientSecret: system.clientSecret,
-      redirectUri: system.redirectUri,
-    },
+    { clientId: system.clientId, clientSecret: system.clientSecret, redirectUri: system.redirectUri },
     code,
     undefined,
     codeVerifier,
@@ -1089,21 +1085,17 @@ export async function completeGoogleDriveAuthorization(
     tokens,
   });
   const identity = await provisional.getAccountIdentity();
-
-  const record = await findUserRecord(userId, query);
-  if (!record) throw new Error('A canonical user profile was not found for this Google Drive connection.');
-  const connections = await mergeLegacySrklConnections(record.id, record.profiles, query, record.email);
+  const connections = await listUserStorageConnectionsWithSecrets(userId, query);
   const existing = connections.find((item) =>
     item.provider === 'google_drive'
-    && (item.googleAccountId === identity.accountId
-      || (identity.email && item.googleEmail === identity.email)),
+    && (item.googleAccountId === identity.accountId || (identity.email && item.googleEmail === identity.email)),
   );
   const now = new Date().toISOString();
   const connection = {
-    ...(existing || {}),
-    id: existing?.id || `conn_google_drive_${crypto.randomUUID()}`,
+    id: existing?.id || crypto.randomUUID(),
     provider: 'google_drive',
-    label: `Google Drive — ${identity.email || 'Google account'}`,
+    providerAccountId: identity.accountId,
+    label: 'Google Drive — ' + (identity.email || 'Google account'),
     role: existing?.role || (connections.length === 0 ? 'primary' : 'redundant_clone'),
     enabled: true,
     createdAt: existing?.createdAt || now,
@@ -1118,7 +1110,7 @@ export async function completeGoogleDriveAuthorization(
     googleRootFolderId: existing?.googleRootFolderId || 'root',
     googleRootFolderName: existing?.googleRootFolderName || 'My Drive',
   };
-  await persistStorageConnection(record.id, connection, query);
+  await persistStorageConnection(userId, connection, query);
   return toPublicStorageConnection(connection)!;
 }
 
