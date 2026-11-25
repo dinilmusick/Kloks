@@ -18,9 +18,12 @@ function b64(bytes: Uint8Array): string {
   let s = ''; for (const b of bytes) s += String.fromCharCode(b);
   return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
 }
-function unb64(value: string): Uint8Array {
+function unb64(value: string): ArrayBuffer {
   const binary = atob(value.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(value.length / 4) * 4, '='));
-  return Uint8Array.from(binary, c => c.charCodeAt(0));
+  const buffer = new ArrayBuffer(binary.length);
+  const bytes = new Uint8Array(buffer);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return buffer;
 }
 function aad(id: string): Uint8Array {
   return new TextEncoder().encode('ultrst-provider-connection:v1:' + id);
