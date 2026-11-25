@@ -1221,37 +1221,63 @@ export async function listGoogleDriveFilesForConnection(
 export async function listUserStorageConnectionsWithSecrets(
   userId: string, query: StorageQuery = DEFAULT_QUERY,
 ): Promise<Record<string, any>[]> {
-  return listCanonicalStorageConnectionsWithSecrets(userId, query);
+  const canonical = await listCanonicalStorageConnectionsWithSecrets(userId, query);
+  if (canonical.length) return canonical;
+  try { return await legacyListUserStorageConnectionsWithSecrets(userId, query); } catch { return canonical; }
 }
 
 export async function listUserStorageConnections(
   userId: string, query: StorageQuery = DEFAULT_QUERY,
 ): Promise<PublicStorageConnection[]> {
-  return listCanonicalStorageConnections(userId, query);
+  const canonical = await listCanonicalStorageConnections(userId, query);
+  if (canonical.length) return canonical;
+  try { return await legacyListUserStorageConnections(userId, query); } catch { return canonical; }
 }
 
 export async function resolveUserStorageConnectionSecret(
   userId: string, connectionId?: string, query: StorageQuery = DEFAULT_QUERY, provider?: string,
 ): Promise<Record<string, any> | null> {
-  return resolveCanonicalStorageConnectionSecret(userId, connectionId, query, provider);
+  const canonical = await resolveCanonicalStorageConnectionSecret(userId, connectionId, query, provider);
+  if (canonical) return canonical;
+  try { return await legacyResolveUserStorageConnectionSecret(userId, connectionId, query, provider); } catch { return canonical; }
 }
 
 async function persistStorageConnection(
   userId: string, connection: Record<string, any>, query: StorageQuery,
 ): Promise<void> {
-  await upsertCanonicalStorageConnection(userId, connection, query, connection.workspaceId || null);
+  try {
+    const saved = await upsertCanonicalStorageConnection(userId, connection, query, connection.workspaceId || null);
+    if (saved) return;
+  } catch (error) {
+    if (!(error as any)?.code || (error as any).code === '42P01') {
+      return legacyPersistStorageConnection(userId, connection, query);
+    }
+    throw error;
+  }
+  const canonical = await resolveCanonicalStorageConnectionSecret(userId, String(connection.id || ''), query, connection.provider);
+  if (!canonical) await legacyPersistStorageConnection(userId, connection, query);
 }
 
 export async function setPrimaryUserStorageConnection(
   userId: string, connectionId: string, query: StorageQuery = DEFAULT_QUERY,
 ): Promise<PublicStorageConnection[]> {
-  return setPrimaryCanonicalStorageConnection(userId, connectionId, query);
+  try {
+    const canonical = await setPrimaryCanonicalStorageConnection(userId, connectionId, query);
+    if (canonical.length) return canonical;
+  } catch {}
+  return legacySetPrimaryUserStorageConnection(userId, connectionId, query);
 }
 
 export async function deleteUserStorageConnection(
   userId: string, connectionId: string, query: StorageQuery = DEFAULT_QUERY,
 ): Promise<PublicStorageConnection[]> {
-  return deleteCanonicalStorageConnection(userId, connectionId, query);
+  try {
+    const canonical = await deleteCanonicalStorageConnection(userId, connectionId, query);
+    return canonical;
+  } catch (error) {
+    try { return await legacyDeleteUserStorageConnection(userId, connectionId, query); }
+    catch { throw error; }
+  }
 }
 
 export async function createBackblazeStorageConnection(
@@ -1267,7 +1293,8 @@ export async function createBackblazeStorageConnection(
   },
   query: StorageQuery = DEFAULT_QUERY,
 ): Promise<PublicStorageConnection> {
-  return createCanonicalBackblazeStorageConnection(input, query);
+  try { return await createCanonicalBackblazeStorageConnection(input, query); }
+  catch (error) { return legacyCreateBackblazeStorageConnection(input, query); }
 }
 
 
