@@ -33,7 +33,8 @@ async function key(query: CanonicalStorageQuery): Promise<CryptoKey> {
   return crypto.subtle.importKey('raw', unb64(value), { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
 }
 async function encrypt(id: string, payload: Record<string, any>, query: CanonicalStorageQuery) {
-  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const iv = new ArrayBuffer(12);
+  crypto.getRandomValues(new Uint8Array(iv));
   const ciphertext = await crypto.subtle.encrypt(
     { name: 'AES-GCM', iv, additionalData: aad(id) },
     await key(query),
