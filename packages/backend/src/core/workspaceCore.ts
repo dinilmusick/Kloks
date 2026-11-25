@@ -37,6 +37,13 @@ async function resolveWorkspaceConnectionForUser(
     provider,
   );
   if (!connection || connection.enabled === false || connection.provider !== provider) return null;
+  const association = await queryUnifiedDb(
+    'SELECT workspace_id FROM public.srkl_provider_accounts WHERE id = $1::uuid AND owner_user_id = $2 LIMIT 1',
+    [connectionId, userId],
+    env,
+  );
+  const assignedWorkspaceId = association.rows?.[0]?.workspace_id;
+  if (assignedWorkspaceId && String(assignedWorkspaceId) !== String(workspace.id)) return null;
   return { ...connection, __ownerUserId: userId };
 }
 
@@ -311,6 +318,13 @@ export async function createWorkspace(userId: string, wsData: any, env?: Record<
   workspaces.push(newWs);
   app.workspaces = workspaces;
   app.activeWorkspaceId = wsId;
+  if (storageConnectionId && storageProvider !== 'local_fs') {
+    await queryUnifiedDb(
+      'UPDATE public.srkl_provider_accounts SET workspace_id = $1 WHERE id = $2::uuid AND owner_user_id = $3 AND provider_id = $4',
+      [wsId, storageConnectionId, user.id, storageProvider],
+      env,
+    );
+  }
   await queryUnifiedDb(`UPDATE ${table} SET app_profiles = $1, updated_at = NOW() WHERE id = $2`, [JSON.stringify(profiles), user.id], env);
 
   try {
@@ -405,6 +419,13 @@ export async function deleteWorkspace(userId: string, wsId: string, env?: Record
   // workspace reference. Provider failures leave the workspace recoverable.
   if (targetWs && conn) {
     await syncWorkspaceDeleteToBucket(targetWs, conn, env);
+  }
+  if (targetWs?.storageConnectionId && requiresOwnedCloudConnection) {
+    await queryUnifiedDb(
+      'UPDATE public.srkl_provider_accounts SET workspace_id = NULL WHERE id = $1::uuid AND owner_user_id = $2',
+      [targetWs.storageConnectionId, user.id],
+      env,
+    );
   }
 
   app.workspaces = app.workspaces.filter((w: any) => w.id !== wsId);
