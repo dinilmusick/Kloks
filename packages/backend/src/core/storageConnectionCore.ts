@@ -17,6 +17,7 @@ import {
 } from '../storage/GoogleDriveWorkspaceService.js';
 import { queryUnifiedDb } from './unifiedDb.js';
 import { getGoogleDriveOAuthConfiguration, getOrCreateStorageConnectionEncryptionKey, getStorageConnectionEncryptionKey } from './systemCredentialsCore.js';
+import { listCanonicalStorageConnections, listCanonicalStorageConnectionsWithSecrets, resolveCanonicalStorageConnectionSecret, upsertCanonicalStorageConnection, setPrimaryCanonicalStorageConnection, deleteCanonicalStorageConnection, createCanonicalBackblazeStorageConnection } from './canonicalStorageRegistry.js';
 
 export type StorageProviderId = 'backblaze_b2' | 'google_drive';
 
@@ -612,7 +613,7 @@ async function mergeLegacySrklConnections(
 }
 
 /** Internal server-only connection resolution for storage engines; never expose through HTTP. */
-export async function listUserStorageConnectionsWithSecrets(
+async function legacyListUserStorageConnectionsWithSecrets(
   userId: string,
   query: StorageQuery = DEFAULT_QUERY,
 ): Promise<Record<string, any>[]> {
@@ -668,7 +669,7 @@ async function persistStorageConnectionCollection(
 }
 
 /** Set the primary marker/** Set the primary marker without changing an existing workspace's explicit association. */
-export async function setPrimaryUserStorageConnection(
+async function legacySetPrimaryUserStorageConnection(
   userId: string,
   connectionId: string,
   query: StorageQuery = DEFAULT_QUERY,
@@ -686,7 +687,7 @@ export async function setPrimaryUserStorageConnection(
 }
 
 /** Delete only unreferenced connections; workspace associations must never become dangling. */
-export async function deleteUserStorageConnection(
+async function legacyDeleteUserStorageConnection(
   userId: string,
   connectionId: string,
   query: StorageQuery = DEFAULT_QUERY,
@@ -738,7 +739,7 @@ export async function deleteUserStorageConnection(
 }
 
 /** Browser-safe list of all existing connections owned by a verified user. */
-export async function listUserStorageConnections(
+async function legacyListUserStorageConnections(
   userId: string,
   query: StorageQuery = DEFAULT_QUERY,
 ): Promise<PublicStorageConnection[]> {
@@ -749,7 +750,7 @@ export async function listUserStorageConnections(
 }
 
 /** Server-only credential resolver. Never return this object from an HTTP API. */
-export async function resolveUserStorageConnectionSecret(
+async function legacyResolveUserStorageConnectionSecret(
   userId: string,
   connectionId?: string,
   query: StorageQuery = DEFAULT_QUERY,
@@ -812,7 +813,7 @@ export async function resolveUserWorkspaceStorageAssociation(
   return { ...matches[0], __ownerUserId: record.id };
 }
 
-async function persistStorageConnection(
+async function legacyPersistStorageConnection(
   userId: string,
   connection: Record<string, any>,
   query: StorageQuery,
@@ -855,7 +856,7 @@ export async function testBackblazeCredentials(
 }
 
 /** Validate credentials and bucket access before persisting the user-owned connection. */
-export async function createBackblazeStorageConnection(
+async function legacyCreateBackblazeStorageConnection(
   input: {
     userId: string;
     label?: string;
@@ -1224,6 +1225,60 @@ export async function listGoogleDriveFilesForConnection(
 
 
 /** Return the authenticated user's Google account identity without exposing OAuth tokens. */
+
+export async function listUserStorageConnectionsWithSecrets(
+  userId: string, query: StorageQuery = DEFAULT_QUERY,
+): Promise<Record<string, any>[]> {
+  return listCanonicalStorageConnectionsWithSecrets(userId, query);
+}
+
+export async function listUserStorageConnections(
+  userId: string, query: StorageQuery = DEFAULT_QUERY,
+): Promise<PublicStorageConnection[]> {
+  return listCanonicalStorageConnections(userId, query);
+}
+
+export async function resolveUserStorageConnectionSecret(
+  userId: string, connectionId?: string, query: StorageQuery = DEFAULT_QUERY, provider?: string,
+): Promise<Record<string, any> | null> {
+  return resolveCanonicalStorageConnectionSecret(userId, connectionId, query, provider);
+}
+
+async function persistStorageConnection(
+  userId: string, connection: Record<string, any>, query: StorageQuery,
+): Promise<void> {
+  await upsertCanonicalStorageConnection(userId, connection, query, connection.workspaceId || null);
+}
+
+export async function setPrimaryUserStorageConnection(
+  userId: string, connectionId: string, query: StorageQuery = DEFAULT_QUERY,
+): Promise<PublicStorageConnection[]> {
+  return setPrimaryCanonicalStorageConnection(userId, connectionId, query);
+}
+
+export async function deleteUserStorageConnection(
+  userId: string, connectionId: string, query: StorageQuery = DEFAULT_QUERY,
+): Promise<PublicStorageConnection[]> {
+  return deleteCanonicalStorageConnection(userId, connectionId, query);
+}
+
+export async function createBackblazeStorageConnection(
+  input: {
+    userId: string;
+    label?: string;
+    keyId: string;
+    applicationKey: string;
+    bucketName: string;
+    region?: string;
+    endpoint?: string;
+    workspaceId?: string;
+  },
+  query: StorageQuery = DEFAULT_QUERY,
+): Promise<PublicStorageConnection> {
+  return createCanonicalBackblazeStorageConnection(input, query);
+}
+
+
 export async function getGoogleDriveAccountIdentityForUser(
   userId: string,
   connectionId: string,
