@@ -110,6 +110,7 @@ export function createCanonicalApplicationOAuthBff(
       throw new Error('APPLICATION_ORIGIN_MISMATCH');
     }
     let lastError: unknown;
+    let phase = 'read_registration';
     const runDatabase = injectedDatabase
       ? async (statement: string, values: unknown[]) => (await injectedDatabase.query(statement, values)).rows
       : async (statement: string, values: unknown[]) => {
@@ -175,7 +176,7 @@ export function createCanonicalApplicationOAuthBff(
       const code = /^[A-Z_]{4,90}$/.test(message) ? message : 'UNCLASSIFIED';
       const sqlstate = typeof info?.code === 'string' &&
         /^[A-Z0-9]{5}$/.test(info.code) ? info.code : 'UNKNOWN';
-      console.error('[Kloks OAuth bootstrap failed]', { phase: 'bootstrap', code, sqlstate });
+      console.error('[Kloks OAuth bootstrap failed]', { phase, code, sqlstate });
     }
     throw new Error(lastError ? 'OAUTH_CLIENT_REGISTRATION_UNAVAILABLE' :
       'SYSTEM_DATABASE_UNAVAILABLE');
