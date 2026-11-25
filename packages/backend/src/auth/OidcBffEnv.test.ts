@@ -21,6 +21,24 @@ beforeEach(() => { driver.legacy = false; query.mockReset(); vi.unstubAllGlobals
 afterEach(() => vi.unstubAllGlobals());
 
 describe('open OAuth BFF registration without a trusted-origin catalogue', () => {
+  it('uses an injected trusted database adapter when no database URL is present', async () => {
+    const injected = vi.fn(async (_statement: string, _values: readonly unknown[]) => ({ rows: [registration] }));
+    vi.stubGlobal('fetch', vi.fn());
+    const response = await createCanonicalApplicationOAuthBff(
+      request,
+      { APP_URL: url },
+      'srkl',
+      undefined,
+      { database: { query: injected } },
+    ).handle(request);
+    expect(response?.status).toBe(401);
+    expect(injected).toHaveBeenCalledWith(
+      expect.stringContaining('SELECT client_id,encryption_secret'),
+      ['srkl', callback],
+    );
+    expect(query).not.toHaveBeenCalled();
+  });
+
   it('self-registers unknown clients through public Luth DCR without preapproved apps or confidential secrets', async () => {
     let saved: typeof registration | null = null;
     query.mockImplementation(async (sql: string, params: unknown[]) => {
