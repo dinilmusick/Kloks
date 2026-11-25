@@ -25,8 +25,11 @@ function unb64(value: string): ArrayBuffer {
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
   return buffer;
 }
-function aad(id: string): Uint8Array {
-  return new TextEncoder().encode('ultrst-provider-connection:v1:' + id);
+function aad(id: string): ArrayBuffer {
+  const bytes = new TextEncoder().encode('ultrst-provider-connection:v1:' + id);
+  const buffer = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(buffer).set(bytes);
+  return buffer;
 }
 async function key(query: CanonicalStorageQuery): Promise<CryptoKey> {
   const value = await getOrCreateStorageConnectionEncryptionKey(query);
@@ -40,7 +43,7 @@ async function encrypt(id: string, payload: Record<string, any>, query: Canonica
     await key(query),
     new TextEncoder().encode(JSON.stringify(payload)),
   );
-  return { version: 1, algorithm: 'AES-GCM-256', iv: b64(iv), ciphertext: b64(new Uint8Array(ciphertext)) };
+  return { version: 1, algorithm: 'AES-GCM-256', iv: b64(new Uint8Array(iv)), ciphertext: b64(new Uint8Array(ciphertext)) };
 }
 async function decrypt(id: string, envelope: any, query: CanonicalStorageQuery): Promise<Record<string, any>> {
   if (!envelope) return {};
