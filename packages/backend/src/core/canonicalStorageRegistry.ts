@@ -89,7 +89,7 @@ async function rowsForUser(userId: string, query: CanonicalStorageQuery, provide
     'c.credential_envelope,c.token_type,c.credential_type,c.scopes AS connection_scopes,c.expires_at AS connection_expires_at ' +
     'FROM public.srkl_provider_accounts a LEFT JOIN public.srkl_provider_connections c ' +
     'ON c.account_id=a.id AND c.revoked_at IS NULL WHERE a.owner_user_id=$1 AND a.provider_id=ANY($2::text[]) ' +
-    'ORDER BY (COALESCE(a.metadata->>''role'','''')=''primary'') DESC,a.created_at ASC',
+    "ORDER BY (COALESCE(a.metadata->>'role','')='primary') DESC,a.created_at ASC",
     [userId, providers],
   );
   return result.rows || [];
@@ -168,10 +168,10 @@ export async function upsertCanonicalStorageConnection(
   await query(
     'INSERT INTO public.srkl_provider_accounts ' +
     '(id,owner_user_id,workspace_id,provider_id,provider_account_id,display_name,enrollment_state,authorization_state,connection_state,credential_type,scopes,metadata) ' +
-    'VALUES ($1::uuid,$2,$3,$4,$5,$6,''ENROLLED'',''AUTHORIZED'',''HEALTHY'',$7,$8::jsonb,$9::jsonb) ' +
+    "VALUES ($1::uuid,$2,$3,$4,$5,$6,'ENROLLED','AUTHORIZED','HEALTHY',$7,$8::jsonb,$9::jsonb) " +
     'ON CONFLICT (owner_user_id,provider_id,provider_account_id) DO UPDATE SET ' +
     'workspace_id=COALESCE(EXCLUDED.workspace_id,srkl_provider_accounts.workspace_id),display_name=EXCLUDED.display_name,' +
-    'enrollment_state=''ENROLLED'',authorization_state=''AUTHORIZED'',connection_state=''HEALTHY'',credential_type=EXCLUDED.credential_type,' +
+    "enrollment_state='ENROLLED',authorization_state='AUTHORIZED',connection_state='HEALTHY',credential_type=EXCLUDED.credential_type," +
     'scopes=EXCLUDED.scopes,metadata=EXCLUDED.metadata,updated_at=NOW()',
     [accountId,userId,workspaceId || null,provider,providerAccountId,String(connection.label || providerAccountId),
       provider === 'google_drive' ? 'OAUTH_ACCESS_TOKEN' : 'API_KEY_PAIR',JSON.stringify(connection.scopes || []),JSON.stringify(metadata)],
@@ -183,7 +183,7 @@ export async function upsertCanonicalStorageConnection(
     const envelope = await encrypt(accountId, payload, query);
     await query(
       'INSERT INTO public.srkl_provider_connections(id,account_id,credential_envelope,token_type,credential_type,scopes,expires_at) ' +
-      'VALUES(gen_random_uuid(),$1::uuid,$2::jsonb,''Bearer'',$3,$4::jsonb,$5) ' +
+      "VALUES(gen_random_uuid(),$1::uuid,$2::jsonb,'Bearer',$3,$4::jsonb,$5) " +
       'ON CONFLICT (account_id) WHERE revoked_at IS NULL DO UPDATE SET credential_envelope=EXCLUDED.credential_envelope,' +
       'credential_type=EXCLUDED.credential_type,scopes=EXCLUDED.scopes,expires_at=EXCLUDED.expires_at,updated_at=NOW()',
       [accountId,JSON.stringify(envelope),provider === 'google_drive' ? 'OAUTH_ACCESS_TOKEN' : 'API_KEY_PAIR',JSON.stringify(connection.scopes || []),connection.googleAccessTokenExpiresAt || connection.expiresAt || null],
@@ -193,8 +193,8 @@ export async function upsertCanonicalStorageConnection(
 }
 
 export async function setPrimaryCanonicalStorageConnection(userId: string, connectionId: string, query: CanonicalStorageQuery) {
-  await query('UPDATE public.srkl_provider_accounts SET metadata=jsonb_set(COALESCE(metadata,''{}''::jsonb),''{role}'',''"redundant_clone"''::jsonb,true),updated_at=NOW() WHERE owner_user_id=$1 AND provider_id=ANY($3::text[]) AND id<>$2::uuid',[userId,connectionId,PROVIDERS]);
-  await query('UPDATE public.srkl_provider_accounts SET metadata=jsonb_set(COALESCE(metadata,''{}''::jsonb),''{role}'',''"primary"''::jsonb,true),updated_at=NOW() WHERE owner_user_id=$1 AND id=$2::uuid AND provider_id=ANY($3::text[])',[userId,connectionId,PROVIDERS]);
+  await query("UPDATE public.srkl_provider_accounts SET metadata=jsonb_set(COALESCE(metadata,'{}'::jsonb),'{role}','\"redundant_clone\"'::jsonb,true),updated_at=NOW() WHERE owner_user_id=$1 AND provider_id=ANY($3::text[]) AND id<>$2::uuid",[userId,connectionId,PROVIDERS]);
+  await query("UPDATE public.srkl_provider_accounts SET metadata=jsonb_set(COALESCE(metadata,'{}'::jsonb),'{role}','\"primary\"'::jsonb,true),updated_at=NOW() WHERE owner_user_id=$1 AND id=$2::uuid AND provider_id=ANY($3::text[])",[userId,connectionId,PROVIDERS]);
   return listCanonicalStorageConnections(userId, query);
 }
 
