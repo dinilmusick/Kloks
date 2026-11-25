@@ -1223,7 +1223,7 @@ export async function listUserStorageConnectionsWithSecrets(
 ): Promise<Record<string, any>[]> {
   const canonical = await listCanonicalStorageConnectionsWithSecrets(userId, query);
   if (canonical.length) return canonical;
-  try { return await legacyListUserStorageConnectionsWithSecrets(userId, query); } catch { return canonical; }
+  return legacyListUserStorageConnectionsWithSecrets(userId, query);
 }
 
 export async function listUserStorageConnections(
