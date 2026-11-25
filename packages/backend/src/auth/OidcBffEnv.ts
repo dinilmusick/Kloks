@@ -1,6 +1,6 @@
 import { neon } from '@neondatabase/serverless';
 import { DEFAULT_LUTH_URL } from '@dinilmusick/gutts/auth';
-import { createOAuthBff } from './OidcBff.js';
+import { createOAuthBff, type OAuthBffDatabase } from './OidcBff.js';
 import { createPortableApplicationOAuthBff } from './PortableBff.js';
 
 /**
@@ -16,6 +16,10 @@ export interface CanonicalApplicationAuthEnvironment {
   [key: string]: unknown;
 }
 type Registration = { client_id: string; encryption_secret: string };
+export interface CanonicalApplicationOAuthBffOptions {
+  /** Trusted application-owned database facade. Use this instead of DB URLs in ordinary runtime. */
+  database?: OAuthBffDatabase;
+}
 
 /** Neon 0.10 supports a conventional call; Neon 1.x requires .query().
  * Keep one parameterized SQL path across both supported dependency versions.
@@ -88,15 +92,16 @@ export function createCanonicalApplicationOAuthBff(
   env: CanonicalApplicationAuthEnvironment,
   applicationId: string,
   skipoConfig?: unknown,
+  options?: CanonicalApplicationOAuthBffOptions,
 ) {
   if (!/^[a-z0-9][a-z0-9_-]{0,119}$/.test(applicationId)) {
     throw new Error('INVALID_APP_ID');
   }
   const redirectUri = redirectOf(request, env);
   const databaseUrls = connections(env);
-  if (!databaseUrls.length) {
-    // Ordinary cloud Skipo apps use only APP_URL: the Luth server owns
-    // durable OAuth token validity and encrypted opaque session authority.
+  const injectedDatabase = options?.database;
+  if (!databaseUrls.length && !injectedDatabase) {
+    // Ordinary cloud apps without a trusted persistence boundary remain portable.
     return createPortableApplicationOAuthBff(request, env, applicationId, skipoConfig);
   }
 
@@ -105,64 +110,72 @@ export function createCanonicalApplicationOAuthBff(
       throw new Error('APPLICATION_ORIGIN_MISMATCH');
     }
     let lastError: unknown;
-    for (const url of databaseUrls) {
+    const runDatabase = injectedDatabase
+      ? async (statement: string, values: unknown[]) => (await injectedDatabase.query(statement, values)).rows
+      : async (statement: string, values: unknown[]) => {
+          let lastError: unknown;
+          for (const url of databaseUrls) {
+            try {
+              const sql = neon(url);
+              return [...await runSql(sql, statement, values)];
+            } catch (error) {
+              lastError = error;
+            }
+          }
+          throw lastError || new Error('SYSTEM_DATABASE_UNAVAILABLE');
+        };
+
+    try {
       let phase = 'read_registration';
-      try {
-        const sql = neon(url);
-        let rows = [...await runSql(sql,
+      let rows = await runDatabase(
+        'SELECT client_id,encryption_secret FROM public.kloks_oidc_registrations ' +
+        'WHERE app_id=$1 AND redirect_uri=$2 LIMIT 2',
+        [applicationId, redirectUri],
+      ) as Registration[];
+      if (!rows.length) {
+        phase = 'public_registration';
+        const clientId = await selfRegister(applicationId, redirectUri);
+        phase = 'persist_registration';
+        await runDatabase(
+          'INSERT INTO public.kloks_oidc_registrations ' +
+          '(app_id,redirect_uri,client_id,encryption_secret) VALUES ($1,$2,$3,$4) ' +
+          'ON CONFLICT (app_id,redirect_uri) DO NOTHING',
+          [applicationId, redirectUri, clientId, secret()],
+        );
+        phase = 'reload_registration';
+        rows = await runDatabase(
           'SELECT client_id,encryption_secret FROM public.kloks_oidc_registrations ' +
           'WHERE app_id=$1 AND redirect_uri=$2 LIMIT 2',
           [applicationId, redirectUri],
-        )] as Registration[];
-        if (!rows.length) {
-          // Registration is open. Never query a trusted-origin or approved-app
-          // list, and never require an operator to provision a client secret.
-          phase = 'public_registration';
-          const clientId = await selfRegister(applicationId, redirectUri);
-          phase = 'persist_registration';
-          await runSql(sql,
-            'INSERT INTO public.kloks_oidc_registrations ' +
-            '(app_id,redirect_uri,client_id,encryption_secret) VALUES ($1,$2,$3,$4) ' +
-            'ON CONFLICT (app_id,redirect_uri) DO NOTHING',
-            [applicationId, redirectUri, clientId, secret()],
-          );
-          phase = 'reload_registration';
-          rows = [...await runSql(sql,
-            'SELECT client_id,encryption_secret FROM public.kloks_oidc_registrations ' +
-            'WHERE app_id=$1 AND redirect_uri=$2 LIMIT 2',
-            [applicationId, redirectUri],
-          )] as Registration[];
-        }
-        if (rows.length !== 1 || typeof rows[0]?.client_id !== 'string' ||
-            typeof rows[0]?.encryption_secret !== 'string' ||
-            rows[0].encryption_secret.length < 32) {
-          throw new Error('OAUTH_CLIENT_REGISTRATION_INVALID');
-        }
-        phase = 'create_bff';
-        return createOAuthBff({
-          appId: applicationId,
-          issuer: DEFAULT_LUTH_URL.replace(/\/$/, '') + '/api/auth',
-          clientId: rows[0].client_id,
-          redirectUri,
-          encryptionSecret: rows[0].encryption_secret,
-          database: {
-            async query(statement, values) {
-              const result = await runSql(sql,statement, [...values]);
-              return { rows: [...result] };
-            },
-          },
-        });
-      } catch (error) {
-        lastError = error;
-        // Server-only diagnostic. Never log driver messages, connection strings,
-        // user data, redirect URIs or client IDs.
-        const info = error as { message?: unknown; code?: unknown } | null;
-        const message = typeof info?.message === 'string' ? info.message : '';
-        const code = /^[A-Z_]{4,90}$/.test(message) ? message : 'UNCLASSIFIED';
-        const sqlstate = typeof info?.code === 'string' &&
-          /^[A-Z0-9]{5}$/.test(info.code) ? info.code : 'UNKNOWN';
-        console.error('[Kloks OAuth bootstrap failed]', { phase, code, sqlstate });
+        ) as Registration[];
       }
+      if (rows.length !== 1 || typeof rows[0]?.client_id !== 'string' ||
+          typeof rows[0]?.encryption_secret !== 'string' ||
+          rows[0].encryption_secret.length < 32) {
+        throw new Error('OAUTH_CLIENT_REGISTRATION_INVALID');
+      }
+      phase = 'create_bff';
+      return createOAuthBff({
+        appId: applicationId,
+        issuer: DEFAULT_LUTH_URL.replace(/\/$/, '') + '/api/auth',
+        clientId: rows[0].client_id,
+        redirectUri,
+        encryptionSecret: rows[0].encryption_secret,
+        database: injectedDatabase || {
+          async query(statement, values) {
+            const result = await runDatabase(statement, [...values]);
+            return { rows: [...result] };
+          },
+        },
+      });
+    } catch (error) {
+      lastError = error;
+      const info = error as { message?: unknown; code?: unknown } | null;
+      const message = typeof info?.message === 'string' ? info.message : '';
+      const code = /^[A-Z_]{4,90}$/.test(message) ? message : 'UNCLASSIFIED';
+      const sqlstate = typeof info?.code === 'string' &&
+        /^[A-Z0-9]{5}$/.test(info.code) ? info.code : 'UNKNOWN';
+      console.error('[Kloks OAuth bootstrap failed]', { phase: 'bootstrap', code, sqlstate });
     }
     throw new Error(lastError ? 'OAUTH_CLIENT_REGISTRATION_UNAVAILABLE' :
       'SYSTEM_DATABASE_UNAVAILABLE');
