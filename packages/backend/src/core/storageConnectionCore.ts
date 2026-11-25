@@ -1231,7 +1231,7 @@ export async function listUserStorageConnections(
 ): Promise<PublicStorageConnection[]> {
   const canonical = await listCanonicalStorageConnections(userId, query);
   if (canonical.length) return canonical;
-  try { return await legacyListUserStorageConnections(userId, query); } catch { return canonical; }
+  return legacyListUserStorageConnections(userId, query);
 }
 
 export async function resolveUserStorageConnectionSecret(
@@ -1239,7 +1239,7 @@ export async function resolveUserStorageConnectionSecret(
 ): Promise<Record<string, any> | null> {
   const canonical = await resolveCanonicalStorageConnectionSecret(userId, connectionId, query, provider);
   if (canonical) return canonical;
-  try { return await legacyResolveUserStorageConnectionSecret(userId, connectionId, query, provider); } catch { return canonical; }
+  return legacyResolveUserStorageConnectionSecret(userId, connectionId, query, provider);
 }
 
 async function persistStorageConnection(
@@ -1274,9 +1274,8 @@ export async function deleteUserStorageConnection(
   try {
     const canonical = await deleteCanonicalStorageConnection(userId, connectionId, query);
     return canonical;
-  } catch (error) {
-    try { return await legacyDeleteUserStorageConnection(userId, connectionId, query); }
-    catch { throw error; }
+  } catch {
+    return legacyDeleteUserStorageConnection(userId, connectionId, query);
   }
 }
 
