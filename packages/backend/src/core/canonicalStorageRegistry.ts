@@ -215,7 +215,11 @@ export async function createCanonicalBackblazeStorageConnection(input: {userId:s
     const buckets=await b2ListBuckets(keyId,applicationKey);
     if(!buckets.some((bucket:any)=>String(bucket.bucketName||'')===bucketName)) throw new Error('The selected Backblaze bucket is not available to these credentials.');
     const existing=(await rowsForUser(userId,query,'backblaze_b2')).find(row=>String(row.provider_account_id)===String(auth.accountId)&&objectValue(row.metadata).bucketName===bucketName);
-    return publicConnection(await upsertCanonicalStorageConnection(userId,{id:existing?.id,provider:'backblaze_b2',providerAccountId:auth.accountId,label:input.label||('Backblaze B2 — '+bucketName),role:existing?objectValue(existing.metadata).role:'primary',enabled:true,testedAt:new Date().toISOString(),testStatus:'ok',b2KeyId:keyId,b2ApplicationKey:applicationKey,b2BucketName:bucketName,bucketName,b2Region:input.region||'us-west-004',b2Endpoint:input.endpoint||'s3.us-west-004.backblazeb2.com'},query,input.workspaceId));
+    const saved = await upsertCanonicalStorageConnection(userId,{id:existing?.id,provider:'backblaze_b2',providerAccountId:auth.accountId,label:input.label||('Backblaze B2 — '+bucketName),role:existing?objectValue(existing.metadata).role:'primary',enabled:true,testedAt:new Date().toISOString(),testStatus:'ok',b2KeyId:keyId,b2ApplicationKey:applicationKey,b2BucketName:bucketName,bucketName,b2Region:input.region||'us-west-004',b2Endpoint:input.endpoint||'s3.us-west-004.backblazeb2.com'},query,input.workspaceId);
+    const publicRows = await listCanonicalStorageConnections(userId, query);
+    const publicConnection = publicRows.find(item => String(item.id) === String(saved.id));
+    if (!publicConnection) throw new Error('The saved Backblaze connection could not be reloaded.');
+    return publicConnection;
   } catch(error) {
     if(error instanceof Error) throw error;
     throw new Error('Backblaze B2 credential validation failed.');
