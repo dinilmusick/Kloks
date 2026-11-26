@@ -9,6 +9,7 @@ const origins: Record<string, string> = {
   fly: 'https://api.machines.dev',
   render: 'https://api.render.com',
   'google-cloud-run': 'https://run.googleapis.com',
+  northflank: 'https://api.northflank.com',
   google: 'https://www.googleapis.com',
   'google-gemini': 'https://generativelanguage.googleapis.com',
   'google-drive': 'https://www.googleapis.com',
