@@ -1,6 +1,6 @@
 {
   "name": "@ultrst-armada/kloks",
-  "version": "3.0.22",
+  "version": "3.0.23",
   "private": false,
   "publishConfig": {
     "access": "public",
@@ -96,6 +96,11 @@
       "types": "./packages/backend/dist/resolver/index.d.ts",
       "import": "./packages/backend/dist/resolver/index.js",
       "default": "./packages/backend/dist/resolver/index.js"
+    },
+    "./backend/unified-db": {
+      "types": "./packages/backend/dist/core/unifiedDb.d.ts",
+      "import": "./packages/backend/dist/core/unifiedDb.js",
+      "default": "./packages/backend/dist/core/unifiedDb.js"
     },
     "./orchestrations": {
       "types": "./packages/orchestrations/dist/index.d.ts",
