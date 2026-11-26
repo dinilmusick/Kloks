@@ -378,7 +378,7 @@ export function createOAuthBff(config: OAuthBffConfig) {
     } });
   }
 
-  async function getSession(request: Request): Promise<OAuthBffSession | null> {
+  async function resolveSessionWithToken(request: Request): Promise<{ session: OAuthBffSession; accessToken: string } | null> {
     const opaque = exactCookie(request, cookieName(config, 'session'));
     if (!opaque) return null;
     const hash = await sha256(opaque);
@@ -413,8 +413,59 @@ export function createOAuthBff(config: OAuthBffConfig) {
     // alone never establishes a principal or workspace authorization.
     const current = await userInfo(config, token);
     if (!current || current.id !== row.principal_id || current.email !== row.email) return null;
-    return { authenticated: true, user: current,
-      session: { id: String(row.session_id), expiresAt: new Date(row.expires_at).toISOString() } };
+    return {
+      session: {
+        authenticated: true,
+        user: current,
+        session: { id: String(row.session_id), expiresAt: new Date(row.expires_at).toISOString() },
+      },
+      accessToken: token,
+    };
+  }
+
+  async function getSession(request: Request): Promise<OAuthBffSession | null> {
+    const resolved = await resolveSessionWithToken(request);
+    return resolved ? resolved.session : null;
+  }
+
+  async function createGoogleDriveAuthorizationRequest(
+    request: Request,
+    input: { returnTo: string },
+  ): Promise<{ authorizationUrl: string; expiresAt: string }> {
+    const returnUrl = new URL(input.returnTo);
+    if (returnUrl.origin !== configOrigin(config).origin || returnUrl.username || returnUrl.password || returnUrl.hash) {
+      throw new Error('INVALID_RETURN_TO');
+    }
+    const resolved = await resolveSessionWithToken(request);
+    const authorizationHeader = resolved
+      ? 'Bearer ' + resolved.accessToken
+      : (request.headers.get('authorization')?.trim() || '');
+    if (!/^Bearer\s+[\w.~+\/-]{24,2048}$/i.test(authorizationHeader)) {
+      throw new Error('AUTHENTICATION_REQUIRED');
+    }
+    const issuerOrigin = new URL(config.issuer).origin;
+    const response = await (config.fetcher || fetch)(issuerOrigin + '/api/storage/connections/google/connect', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: authorizationHeader },
+      body: JSON.stringify({ returnTo: returnUrl.toString() }),
+      cache: 'no-store',
+      redirect: 'manual',
+    });
+    if (!response.ok) {
+      const err = await response.json().catch(() => null) as { error?: unknown } | null;
+      throw new Error(typeof err?.error === 'string' ? err.error : 'LUTH_GOOGLE_DRIVE_CONNECT_FAILED');
+    }
+    const value = await response.json() as Record<string, unknown>;
+    if (value.success !== true || typeof value.authorizationUrl !== 'string' || typeof value.expiresAt !== 'string') {
+      throw new Error('LUTH_GOOGLE_DRIVE_CONNECT_INVALID');
+    }
+    const startUrl = new URL(value.authorizationUrl);
+    if (startUrl.origin !== issuerOrigin ||
+        startUrl.pathname !== '/api/storage/connections/google/start' ||
+        !startUrl.searchParams.get('state')) {
+      throw new Error('LUTH_GOOGLE_DRIVE_START_URL_INVALID');
+    }
+    return { authorizationUrl: startUrl.toString(), expiresAt: value.expiresAt };
   }
 
   async function session(request: Request): Promise<Response> {
@@ -481,5 +532,5 @@ export function createOAuthBff(config: OAuthBffConfig) {
     return null;
   }
 
-  return { start, emailCredentials, callback, getSession, session, signOut, handle };
+  return { start, emailCredentials, callback, getSession, session, signOut, createGoogleDriveAuthorizationRequest, handle };
 }

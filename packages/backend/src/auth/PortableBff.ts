@@ -305,6 +305,52 @@ export function createPortableApplicationOAuthBff(
     if(metadata.issuer!==config.issuer)return json({error:'UNTRUSTED_ISSUER'},503);
     return json({application:{appId:config.appId},issuer:config.issuer});
   }
+  async function createGoogleDriveAuthorizationRequest(
+    current:Request,
+    input:{returnTo:string},
+  ):Promise<{authorizationUrl:string;expiresAt:string;renewal?:string;setCookieHeader?:string}>{
+    const returnUrl=new URL(input.returnTo);
+    if(returnUrl.origin!==config.appOrigin||returnUrl.username||returnUrl.password||returnUrl.hash)
+      throw new Error('INVALID_RETURN_TO');
+    const envelope=getCookie(current,cookieName(config,'session'));
+    const authorization=current.headers.get('authorization')?.trim()||'';
+    let response:Response;
+    if(envelope){
+      response=await providerResponse(config.issuerOrigin+'/api/storage/connections/google/connect',{
+        method:'POST',
+        headers:{'content-type':'application/json'},
+        body:JSON.stringify({origin:config.appOrigin,envelope,returnTo:returnUrl.toString()}),
+      });
+    }else if(/^Bearer\s+[\w.~+\/-]{24,2048}$/i.test(authorization)){
+      response=await providerResponse(config.issuerOrigin+'/api/storage/connections/google/connect',{
+        method:'POST',
+        headers:{'content-type':'application/json',authorization},
+        body:JSON.stringify({returnTo:returnUrl.toString()}),
+      });
+    }else{
+      throw new Error('AUTHENTICATION_REQUIRED');
+    }
+    if(!response.ok){
+      const err=await response.json().catch(()=>null) as {error?:unknown}|null;
+      throw new Error(typeof err?.error==='string'?err.error:'LUTH_GOOGLE_DRIVE_CONNECT_FAILED');
+    }
+    const value=await response.json() as Record<string,unknown>;
+    if(value.success!==true||typeof value.authorizationUrl!=='string'||typeof value.expiresAt!=='string')
+      throw new Error('LUTH_GOOGLE_DRIVE_CONNECT_INVALID');
+    const startUrl=new URL(value.authorizationUrl);
+    if(startUrl.origin!==config.issuerOrigin||
+       startUrl.pathname!=='/api/storage/connections/google/start'||
+       !startUrl.searchParams.get('state'))
+      throw new Error('LUTH_GOOGLE_DRIVE_START_URL_INVALID');
+    const renewal=typeof value.envelope==='string'&&
+      /^s1\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]+$/.test(value.envelope)&&
+      value.envelope.length<=3500?value.envelope:undefined;
+    return {
+      authorizationUrl:startUrl.toString(),
+      expiresAt:value.expiresAt,
+      ...(renewal?{renewal,setCookieHeader:cookie(config,'session',renewal,7*86400)}:{}),
+    };
+  }
   async function handle(current:Request):Promise<Response|null>{
     const currentUrl=new URL(current.url);
     if(currentUrl.origin!==config.appOrigin)
@@ -325,5 +371,5 @@ export function createPortableApplicationOAuthBff(
     }
     return null;
   }
-  return {start,emailCredentials,callback,getSession,session,signOut,handle};
+  return {start,emailCredentials,callback,getSession,session,signOut,createGoogleDriveAuthorizationRequest,handle};
 }

@@ -174,5 +174,7 @@ export function createCanonicalApplicationOAuthBff(
     callback: async (current: Request) => (await resolve(current)).callback(current),
     session: async (current: Request) => (await resolve(current)).session(current),
     signOut: async (current: Request) => (await resolve(current)).signOut(current),
+    createGoogleDriveAuthorizationRequest: async (current: Request, input: { returnTo: string }) =>
+      (await resolve(current)).createGoogleDriveAuthorizationRequest(current, input),
   };
 }
