@@ -69,3 +69,33 @@ export async function listGoogleCloudRunServices(
     throw new Error('Invalid Cloud Run service listing');
   return data.services || [];
 }
+
+/** Trigger an existing Northflank job and return the provider run identity. */
+export async function runNorthflankJob(
+  connection: ProviderConnection, projectId: string, jobId: string,
+  overrides: Record<string, unknown> = {}, transport: typeof fetch = fetch,
+): Promise<{ id: string; name?: string }> {
+  const client = createProviderClient(connectionFor(connection, 'northflank'), transport);
+  if(!/^[A-Za-z0-9-]{3,100}$/.test(projectId) || !/^[A-Za-z0-9-]{3,100}$/.test(jobId))
+    throw new Error('Invalid Northflank project or job ID');
+  if(!overrides || typeof overrides !== 'object' || Array.isArray(overrides))
+    throw new Error('Invalid Northflank job overrides');
+  const {data}=await client.request<{data?:{id?:string;name?:string}}>(
+    {path:'/v1/projects/'+encodeURIComponent(projectId)+'/jobs/'+encodeURIComponent(jobId)+'/runs',method:'POST',body:overrides});
+  const run=data?.data;
+  if(!run || typeof run.id!=='string'||!run.id)throw new Error('Northflank job run response is incomplete');
+  return {id:run.id,...(typeof run.name==='string'?{name:run.name}:{})};
+}
+/** Read a Northflank job run for asynchronous agent polling. */
+export async function getNorthflankJobRun(
+  connection: ProviderConnection, projectId: string, jobId: string, runId: string,
+  transport: typeof fetch = fetch,
+): Promise<Record<string, unknown>> {
+  const client = createProviderClient(connectionFor(connection, 'northflank'), transport);
+  if(!/^[A-Za-z0-9-]{3,100}$/.test(projectId)||!/^[A-Za-z0-9-]{3,100}$/.test(jobId)||!/^[A-Za-z0-9-]{3,100}$/.test(runId))
+    throw new Error('Invalid Northflank job run identity');
+  const {data}=await client.request<{data?:Record<string,unknown>}>({
+    path:'/v1/projects/'+encodeURIComponent(projectId)+'/jobs/'+encodeURIComponent(jobId)+'/runs/'+encodeURIComponent(runId)});
+  if(!data?.data||typeof data.data!=='object')throw new Error('Northflank job run response is incomplete');
+  return data.data;
+}
