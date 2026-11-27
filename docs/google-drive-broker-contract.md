@@ -3,8 +3,17 @@
 ## Runtime owners
 
 - **Luth** is the sole ULTRST identity issuer. A server-side Luth session verifier must return `{ userId, sessionId, clientRedirectUri }` after authenticating the user **and** resolving the *exact* redirect URI for the requesting client. Request JSON is not an authority for those fields.
-- **System broker** (SRKL or another designated server endpoint) owns one HTTPS Google callback, Google OAuth client configuration in `public."ultrst-credentials"` under `googleDriveOAuth`, the HTTP-only nonce cookie, and application of the SQL migration in `packages/backend/migrations/20261123_google_drive_oauth_intents.sql`.
+- **Luth** is also the sole Google Drive OAuth broker host. It owns the one HTTPS Google callback (`<luth-origin>/api/storage/connections/google/callback`), the Google OAuth client configuration in `public."ultrst-credentials"` under `googleDriveOAuth`, the HTTP-only nonce cookie, and application of the SQL migration in `packages/backend/migrations/20261123_google_drive_oauth_intents.sql`. That exact callback URI is the only redirect URI registered with Google Cloud Console, and it is the only valid value of `system.googleDriveOAuth.redirectUri`.
+- **SRKL** is a first-party application like Aiko or Kone. It consumes the same Luth-hosted broker through the shared Kloks modules and is never a Google OAuth redirect target. SRKL later stores ecosystem account credentials only; it does not broker Google OAuth for other apps.
 - **Kloks** owns signed OAuth intent validation, PKCE challenge/verifier, durable one-time consumption, token exchange, encrypted owner-bound connections and Drive operations. Floks/Skipo are UI callers; they never receive Google access/refresh tokens.
+
+## Google Cloud Console registration (redirect_uri_mismatch)
+
+Google rejects the consent screen with `Error 400: redirect_uri_mismatch` whenever the `redirect_uri` in the authorization request is not on the OAuth client's authorized list. Because every application funnels through Luth, exactly one URI must be registered on the OAuth 2.0 client that matches the configured `client_id`:
+
+1. Google Cloud Console → APIs & Services → Credentials → the OAuth 2.0 Client ID named in `system.googleDriveOAuth.clientId` → **Authorized redirect URIs** → add `https://<luth-origin>/api/storage/connections/google/callback`.
+2. Set `public."ultrst-credentials"` (id=`system`) → `googleDriveOAuth.redirectUri` to that exact same URI. Do not register or store per-app origins (Aiko, SRKL, Kone, …) or the retired SRKL broker path; Google only ever sees the Luth callback.
+3. Both values must match byte for byte (scheme, host, path, no trailing slash), otherwise the consent screen fails before any Kloks code runs.
 
 ## Portable public service
 
