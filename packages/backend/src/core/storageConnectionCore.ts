@@ -17,7 +17,7 @@ import {
 } from '../storage/GoogleDriveWorkspaceService.js';
 import { queryUnifiedDb } from './unifiedDb.js';
 import { getGoogleDriveOAuthConfiguration, getOrCreateStorageConnectionEncryptionKey, getStorageConnectionEncryptionKey } from './systemCredentialsCore.js';
-import { listCanonicalStorageConnections, listCanonicalStorageConnectionsWithSecrets, resolveCanonicalStorageConnectionSecret, upsertCanonicalStorageConnection, setPrimaryCanonicalStorageConnection, deleteCanonicalStorageConnection, createCanonicalBackblazeStorageConnection } from './canonicalStorageRegistry.js';
+import { listCanonicalStorageConnections, listCanonicalStorageConnectionsWithSecrets, resolveCanonicalStorageConnectionSecret, upsertCanonicalStorageConnection, setPrimaryCanonicalStorageConnection, deleteCanonicalStorageConnection, createCanonicalBackblazeStorageConnection, withStorageErrorCode } from './canonicalStorageRegistry.js';
 
 export type StorageProviderId = 'backblaze_b2' | 'google_drive';
 
@@ -1020,7 +1020,7 @@ export async function createGoogleDriveWorkspaceClient(
 ): Promise<GoogleDriveWorkspaceService> {
   const connection = await resolveUserStorageConnectionSecret(userId, connectionId, query, 'google_drive');
   if (!connection || connection.enabled === false) {
-    throw new Error('Google Drive connection was not found or is disabled for this user.');
+    throw withStorageErrorCode(new Error('Google Drive connection was not found or is disabled for this user.'), 'GOOGLE_DRIVE_CONNECTION_NOT_FOUND');
   }
 
   const system = await getSystemGoogleOAuthConfiguration(query);
@@ -1032,7 +1032,7 @@ export async function createGoogleDriveWorkspaceClient(
       : {}),
   };
   if (!tokens.accessToken && !tokens.refreshToken) {
-    throw new Error('Google Drive connection has no saved authorization tokens. Reconnect the Google account.');
+    throw withStorageErrorCode(new Error('Google Drive connection has no saved authorization tokens. Reconnect the Google account.'), 'GOOGLE_DRIVE_RECONNECT_REQUIRED');
   }
 
   // Explicit workspace roots are independent. Legacy connection roots remain

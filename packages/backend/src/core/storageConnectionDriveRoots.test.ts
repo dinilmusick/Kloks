@@ -126,3 +126,107 @@ describe('Google Drive owner connection and independent workspace roots', () => 
     expect(JSON.stringify(connectionsA)).not.toContain('secretCiphertext');
   });
 });
+
+describe('Google Drive credential resolution failure classification', () => {
+  const credentialsQuery = async () => ({
+    rows: [{
+      id: 'system',
+      credentials: {
+        googleDriveOAuth: {
+          clientId: 'one-system-client',
+          clientSecret: 'one-system-client-secret',
+          redirectUri: 'https://broker.example.test/callback',
+          stateSecret: 'storage-account-isolation-hmac-state-secret-key',
+        },
+        storageConnections: { encryptionKey: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', encryptionKeyVersion: 1 },
+      },
+    }],
+  });
+
+  function legacyProfileQuery(connections: Record<string, any>[]) {
+    return async (sql: string, params: unknown[] = []) => {
+      if (sql.includes('"ultrst-credentials"')) return credentialsQuery();
+      if (sql.includes('"srkl_application_profiles"')) return { rows: [] };
+      if (sql.includes('"ultrst-users"')) {
+        return { rows: [{
+          id: 'owner-a', email: 'owner-a@example.test',
+          app_profiles: { srkl: { storage_connections: structuredClone(connections) } },
+        }] };
+      }
+      return { rows: [] };
+    };
+  }
+
+  it('rejects a connection without stored credentials with a reconnect code', async () => {
+    const query = legacyProfileQuery([{
+      id: 'conn-no-tokens', provider: 'google_drive', label: 'Drive', enabled: true,
+      googleEmail: 'artist@example.test', googleAccountId: 'perm-123',
+    }]);
+    await expect(createGoogleDriveWorkspaceClient('owner-a', 'conn-no-tokens', query as any))
+      .rejects.toMatchObject({ code: 'GOOGLE_DRIVE_RECONNECT_REQUIRED' });
+  });
+
+  it('rejects an unknown or disabled connection with a not-found code', async () => {
+    const query = legacyProfileQuery([]);
+    await expect(createGoogleDriveWorkspaceClient('owner-a', 'conn-missing', query as any))
+      .rejects.toMatchObject({ code: 'GOOGLE_DRIVE_CONNECTION_NOT_FOUND' });
+  });
+
+  it('classifies Google Drive HTTP failures with a code and safe reason', async () => {
+    const query = legacyProfileQuery([{
+      id: 'conn-http-fail', provider: 'google_drive', label: 'Drive', enabled: true,
+      googleEmail: 'artist@example.test', googleAccountId: 'perm-123',
+      googleAccessToken: 'access-x', googleRefreshToken: 'refresh-x',
+    }]);
+    const fetcher = vi.fn<typeof fetch>(async (url) => {
+      if (new URL(String(url)).pathname.endsWith('/about')) {
+        return new Response(JSON.stringify({ error: { code: 403, message: 'Drive API has not been used', errors: [{ reason: 'accessNotConfigured' }] } }), { status: 403 });
+      }
+      throw new Error('Unrecognized mocked Drive endpoint');
+    });
+    vi.stubGlobal('fetch', fetcher);
+    await expect(createGoogleDriveWorkspaceClient('owner-a', 'conn-http-fail', query as any))
+      .rejects.toMatchObject({ code: 'GOOGLE_DRIVE_HTTP_403', reason: 'accessNotConfigured' });
+  });
+
+  it('rejects an identity mismatch against the saved connection', async () => {
+    const query = legacyProfileQuery([{
+      id: 'conn-mismatch', provider: 'google_drive', label: 'Drive', enabled: true,
+      googleEmail: 'artist@example.test', googleAccountId: 'perm-saved',
+      googleAccessToken: 'access-x', googleRefreshToken: 'refresh-x',
+    }]);
+    const fetcher = vi.fn<typeof fetch>(async (url) => {
+      if (new URL(String(url)).pathname.endsWith('/about')) {
+        return new Response(JSON.stringify({ user: { permissionId: 'perm-other', emailAddress: 'other@example.test' } }), { status: 200 });
+      }
+      throw new Error('Unrecognized mocked Drive endpoint');
+    });
+    vi.stubGlobal('fetch', fetcher);
+    await expect(createGoogleDriveWorkspaceClient('owner-a', 'conn-mismatch', query as any))
+      .rejects.toMatchObject({ code: 'GOOGLE_DRIVE_IDENTITY_MISMATCH' });
+  });
+
+  it('verifies identity and lists folders after a successful verification', async () => {
+    const query = legacyProfileQuery([{
+      id: 'conn-good', provider: 'google_drive', label: 'Drive', enabled: true,
+      googleEmail: 'artist@example.test', googleAccountId: 'perm-123',
+      googleAccessToken: 'access-x', googleRefreshToken: 'refresh-x',
+    }]);
+    const fetcher = vi.fn<typeof fetch>(async (url) => {
+      const route = new URL(String(url));
+      if (route.pathname.endsWith('/about')) {
+        return new Response(JSON.stringify({ user: { permissionId: 'perm-123', emailAddress: 'artist@example.test' } }), { status: 200 });
+      }
+      if (route.pathname.endsWith('/files')) {
+        return new Response(JSON.stringify({ files: [{ id: 'folder-nine', name: 'Workspaces', mimeType: FOLDER }] }), { status: 200 });
+      }
+      throw new Error('Unrecognized mocked Drive endpoint');
+    });
+    vi.stubGlobal('fetch', fetcher);
+    const client = await createGoogleDriveWorkspaceClient('owner-a', 'conn-good', query as any);
+    const identity = await client.getAccountIdentity();
+    expect(identity.accountId).toBe('perm-123');
+    const folders = await client.listFolders();
+    expect(folders.some((folder) => folder.id === 'folder-nine')).toBe(true);
+  });
+});

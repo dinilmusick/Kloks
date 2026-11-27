@@ -19,6 +19,29 @@ const SAFE_OAUTH_ERROR_CODES = new Set([
   'unsupported_grant_type',
 ]);
 
+const SAFE_GOOGLE_ERROR_REASON = /^[A-Za-z0-9_.-]{1,80}$/;
+
+function googleDriveError(message: string, code: string, reason?: string): Error {
+  const error = new Error(message);
+  (error as any).code = code;
+  if (reason) (error as any).reason = reason;
+  return error;
+}
+
+async function safeGoogleErrorReason(response: Response): Promise<string | undefined> {
+  try {
+    const data = await response.json() as any;
+    const candidates = [
+      typeof data?.error === 'string' ? data.error : undefined,
+      typeof data?.error?.errors?.[0]?.reason === 'string' ? data.error.errors[0].reason : undefined,
+      typeof data?.error?.status === 'string' ? data.error.status : undefined,
+    ];
+    return candidates.find((value) => value && SAFE_GOOGLE_ERROR_REASON.test(value));
+  } catch {
+    return undefined;
+  }
+}
+
 export interface GoogleDriveWorkspaceTokens {
   accessToken: string;
   refreshToken?: string;
@@ -247,9 +270,13 @@ export class GoogleDriveWorkspaceService {
     const data = await parseJson(response);
     if (!response.ok || typeof data.access_token !== 'string' || !data.access_token) {
       const safeCode = typeof data.error === 'string' && SAFE_OAUTH_ERROR_CODES.has(data.error)
-        ? ` (${data.error})`
+        ? data.error
         : '';
-      throw new Error(`Google Drive OAuth token request failed${safeCode}.`);
+      throw googleDriveError(
+        `Google Drive OAuth token request failed${safeCode ? ` (${safeCode})` : ''}.`,
+        safeCode === 'invalid_grant' || safeCode === 'invalid_client' ? 'GOOGLE_DRIVE_RECONNECT_REQUIRED' : 'GOOGLE_DRIVE_TOKEN_REQUEST_FAILED',
+        safeCode || undefined,
+      );
     }
 
     const refreshToken = typeof data.refresh_token === 'string' && data.refresh_token
@@ -281,7 +308,7 @@ export class GoogleDriveWorkspaceService {
       return this.tokens.accessToken;
     }
     if (!this.tokens.refreshToken) {
-      throw new Error('Google Drive credentials are missing or expired. Reconnect the Google account.');
+      throw googleDriveError('Google Drive credentials are missing or expired. Reconnect the Google account.', 'GOOGLE_DRIVE_RECONNECT_REQUIRED');
     }
 
     if (!this.refreshPromise) {
@@ -352,8 +379,8 @@ export class GoogleDriveWorkspaceService {
       return this.api(path, init, false);
     }
     if (!response.ok) {
-      // Provider response bodies can echo credentials or include request metadata; expose status only.
-      throw new Error(`Google Drive request failed with HTTP ${response.status}.`);
+      const reason = await safeGoogleErrorReason(response.clone());
+      throw googleDriveError(`Google Drive request failed with HTTP ${response.status}.`, `GOOGLE_DRIVE_HTTP_${response.status}`, reason);
     }
     return response;
   }
@@ -443,7 +470,7 @@ export class GoogleDriveWorkspaceService {
       throw new Error('Google Drive did not return a stable account identity.');
     }
     if (this.options.googleAccountId && this.options.googleAccountId !== accountId) {
-      throw new Error('Google Drive account identity does not match the saved storage connection.');
+      throw googleDriveError('Google Drive account identity does not match the saved storage connection.', 'GOOGLE_DRIVE_IDENTITY_MISMATCH');
     }
     this.options.googleAccountId = accountId;
     return {
