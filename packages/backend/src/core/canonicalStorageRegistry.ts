@@ -6,6 +6,24 @@ export type CanonicalStorageQuery = (sql: string, params?: unknown[]) => Promise
 
 const PROVIDERS = ['backblaze_b2', 'google_drive'];
 
+export function storageCredentialsErrorCode(providerId: string, suffix: 'MISSING' | 'INVALID'): string {
+  return providerId === 'google_drive' ? `GOOGLE_DRIVE_CREDENTIALS_${suffix}` : `STORAGE_CONNECTION_CREDENTIALS_${suffix}`;
+}
+
+export function withStorageErrorCode(error: unknown, code: string): Error {
+  if (error instanceof Error) {
+    (error as any).code = (error as any).code || code;
+    return error;
+  }
+  const wrapped = new Error(String(error || 'The storage connection credentials could not be resolved.'));
+  (wrapped as any).code = code;
+  return wrapped;
+}
+
+function hasActiveCredentialRow(row: Record<string, any>): boolean {
+  return row.credential_envelope != null;
+}
+
 function objectValue(value: unknown): Record<string, any> {
   if (!value) return {};
   if (typeof value === 'string') {
@@ -103,15 +121,21 @@ async function rowsForUser(userId: string, query: CanonicalStorageQuery, provide
 }
 
 export async function listCanonicalStorageConnections(userId: string, query: CanonicalStorageQuery): Promise<PublicStorageConnection[]> {
-  return (await rowsForUser(userId, query)).map(toPublic);
+  return (await rowsForUser(userId, query)).filter(hasActiveCredentialRow).map(toPublic);
 }
 
 export async function listCanonicalStorageConnectionsWithSecrets(userId: string, query: CanonicalStorageQuery): Promise<Record<string, any>[]> {
   const rows = await rowsForUser(userId, query);
   const result: Record<string, any>[] = [];
   for (const row of rows) {
+    if (!hasActiveCredentialRow(row)) continue;
     const value: any = toPublic(row);
-    const secret = await decrypt(String(row.id), row.credential_envelope, query);
+    let secret: Record<string, any>;
+    try {
+      secret = await decrypt(String(row.id), row.credential_envelope, query);
+    } catch {
+      continue;
+    }
     value.providerAccountId = String(row.provider_account_id || '');
     if (row.provider_id === 'backblaze_b2') {
       value.b2KeyId = secret.keyId || secret.b2KeyId;
@@ -136,8 +160,33 @@ export async function resolveCanonicalStorageConnectionSecret(userId: string, co
     : rows.find(item => objectValue(item.metadata).role === 'primary' && objectValue(item.metadata).enabled !== false)
       || rows.find(item => objectValue(item.metadata).enabled !== false);
   if (!row) return null;
-  const all = await listCanonicalStorageConnectionsWithSecrets(userId, query);
-  return all.find(item => String(item.id) === String(row.id)) || null;
+  const providerId = String(row.provider_id || '');
+  if (!hasActiveCredentialRow(row)) {
+    throw withStorageErrorCode(
+      new Error('The saved storage connection has no stored credentials and must be reconnected.'),
+      storageCredentialsErrorCode(providerId, 'MISSING'),
+    );
+  }
+  let secret: Record<string, any>;
+  try {
+    secret = await decrypt(String(row.id), row.credential_envelope, query);
+  } catch (error) {
+    throw withStorageErrorCode(error, storageCredentialsErrorCode(providerId, 'INVALID'));
+  }
+  const value: any = toPublic(row);
+  value.providerAccountId = String(row.provider_account_id || '');
+  if (providerId === 'backblaze_b2') {
+    value.b2KeyId = secret.keyId || secret.b2KeyId;
+    value.b2ApplicationKey = secret.key || secret.b2ApplicationKey;
+    value.keyId = value.b2KeyId;
+    value.applicationKey = value.b2ApplicationKey;
+  } else if (providerId === 'google_drive') {
+    value.googleAccessToken = secret.accessToken || secret.googleAccessToken;
+    value.googleRefreshToken = secret.refreshToken || secret.googleRefreshToken;
+    value.googleAccessTokenExpiresAt = secret.expiresAt || secret.googleAccessTokenExpiresAt;
+    value.googleTokenType = secret.tokenType || 'Bearer';
+  }
+  return value;
 }
 
 export async function upsertCanonicalStorageConnection(
