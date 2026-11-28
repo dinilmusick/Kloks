@@ -6,6 +6,27 @@ export type CanonicalStorageQuery = (sql: string, params?: unknown[]) => Promise
 
 const PROVIDERS = ['backblaze_b2', 'google_drive'];
 
+function toExpiresAtTimestamp(value: unknown): string | null {
+  if (value === undefined || value === null || value === '') return null;
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && value > 0 ? new Date(value).toISOString() : null;
+  }
+  if (value instanceof Date) {
+    return Number.isFinite(value.getTime()) ? value.toISOString() : null;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+    if (/^\d+$/.test(trimmed)) {
+      const ms = Number(trimmed);
+      return Number.isFinite(ms) && ms > 0 ? new Date(ms).toISOString() : null;
+    }
+    const parsed = Date.parse(trimmed);
+    return Number.isFinite(parsed) ? new Date(parsed).toISOString() : null;
+  }
+  return null;
+}
+
 export function storageCredentialsErrorCode(providerId: string, suffix: 'MISSING' | 'INVALID'): string {
   return providerId === 'google_drive' ? `GOOGLE_DRIVE_CREDENTIALS_${suffix}` : `STORAGE_CONNECTION_CREDENTIALS_${suffix}`;
 }
@@ -242,7 +263,7 @@ export async function upsertCanonicalStorageConnection(
       "VALUES(gen_random_uuid(),$1::uuid,$2::jsonb,'Bearer',$3,$4::jsonb,$5) " +
       'ON CONFLICT (account_id) WHERE revoked_at IS NULL DO UPDATE SET credential_envelope=EXCLUDED.credential_envelope,' +
       'credential_type=EXCLUDED.credential_type,scopes=EXCLUDED.scopes,expires_at=EXCLUDED.expires_at,updated_at=NOW()',
-      [accountId,JSON.stringify(envelope),provider === 'google_drive' ? 'OAUTH_ACCESS_TOKEN' : 'API_KEY_PAIR',JSON.stringify(connection.scopes || []),connection.googleAccessTokenExpiresAt || connection.expiresAt || null],
+      [accountId,JSON.stringify(envelope),provider === 'google_drive' ? 'OAUTH_ACCESS_TOKEN' : 'API_KEY_PAIR',JSON.stringify(connection.scopes || []),toExpiresAtTimestamp(connection.googleAccessTokenExpiresAt ?? connection.expiresAt)],
     );
   }
   return (await resolveCanonicalStorageConnectionSecret(userId, accountId, query, provider)) || connection;
