@@ -10,6 +10,7 @@ import { createPortableApplicationOAuthBff } from './PortableBff.js';
  */
 export interface CanonicalApplicationAuthEnvironment {
   APP_URL?: unknown;
+  SYSTEM_DATABASE_URL?: unknown;
   SYSTEM_DATABASE_URL_1?: unknown;
   SYSTEM_DATABASE_URL_2?: unknown;
   SYSTEM_DATABASE_URL_3?: unknown;
@@ -44,10 +45,10 @@ function redirectOf(request: Request, env: CanonicalApplicationAuthEnvironment):
   return app.origin + '/api/auth/oidc/callback';
 }
 function connections(env: CanonicalApplicationAuthEnvironment): string[] {
-  const values = [env.SYSTEM_DATABASE_URL_1, env.SYSTEM_DATABASE_URL_2,
-    env.SYSTEM_DATABASE_URL_3];
-  return values.filter((value): value is string =>
-    typeof value === 'string' && !!value.trim()).map(value => value.trim());
+  const values = [env.SYSTEM_DATABASE_URL, env.SYSTEM_DATABASE_URL_1,
+    env.SYSTEM_DATABASE_URL_2, env.SYSTEM_DATABASE_URL_3];
+  return [...new Set(values.filter((value): value is string =>
+    typeof value === 'string' && !!value.trim()).map(value => value.trim()))];
 }
 async function selfRegister(appId: string, redirectUri: string): Promise<string> {
   const issuer = DEFAULT_LUTH_URL.replace(/\/$/, '');
@@ -165,7 +166,7 @@ export function createCanonicalApplicationOAuthBff(
       }
     }
     throw new Error(lastError ? 'OAUTH_CLIENT_REGISTRATION_UNAVAILABLE' :
-      'SYSTEM_DATABASE_UNAVAILABLE');
+      'SYSTEM_DATABASE_URL_UNAVAILABLE');
   }
   return {
     handle: async (current: Request) => (await resolve(current)).handle(current),
