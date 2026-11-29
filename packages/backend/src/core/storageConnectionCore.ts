@@ -1126,6 +1126,30 @@ export async function listGoogleDriveFoldersForConnection(
   return drive.listFolders(parentFolderId);
 }
 
+/** Create a Drive folder under the verified user's connection. */
+export async function createGoogleDriveFolderForConnection(
+  userId: string,
+  connectionId: string,
+  name: string,
+  parentFolderId?: string,
+  query: StorageQuery = DEFAULT_QUERY,
+): Promise<GoogleDriveWorkspaceFolder> {
+  const drive = await createGoogleDriveWorkspaceClient(userId, connectionId, query, 'root');
+  return drive.createFolder(name, parentFolderId);
+}
+
+/** Rename a Drive folder under the verified user's connection. */
+export async function renameGoogleDriveFolderForConnection(
+  userId: string,
+  connectionId: string,
+  folderId: string,
+  name: string,
+  query: StorageQuery = DEFAULT_QUERY,
+): Promise<GoogleDriveWorkspaceFolder> {
+  const drive = await createGoogleDriveWorkspaceClient(userId, connectionId, query, 'root');
+  return drive.renameFolder(folderId, name);
+}
+
 /** Validate a Drive folder for later storage on a particular workspace.
  * This MUST NOT mutate the user-owned account connection's legacy root fields. */
 export async function selectGoogleDriveRootFolder(
