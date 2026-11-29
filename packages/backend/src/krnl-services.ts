@@ -28,12 +28,14 @@ type UserRole = 'admin' | 'user';
 import { b2ListBuckets } from './storage/B2DirectClient.js';
 import {
   createBackblazeStorageConnection,
+  createGoogleDriveFolderForConnection,
   deleteUserStorageConnection,
   getGoogleDriveAccountIdentityForUser,
   getStorageProviderCapabilities,
   listBackblazeBucketsForConnection,
   listUserStorageConnections,
   listUserStorageConnectionsWithSecrets,
+  renameGoogleDriveFolderForConnection,
   setPrimaryUserStorageConnection,
   testBackblazeCredentials,
 } from './core/storageConnectionCore.js';
@@ -203,8 +205,7 @@ export const StorageServiceDefinition: ServiceDefinition = createServiceDefiniti
         throw new Error('Google Drive token exchange requires a consumed broker intent.');
       },
     },
-    /** Server-only token persistence for the shared Google Drive adapter. */
-    persistGoogleDriveTokens: {
+    /** Server-only token persistence for the shared Google Drive adapter. */\n    persistGoogleDriveTokens: {
       id: 'StorageService.persistGoogleDriveTokens',
       name: 'persistGoogleDriveTokens',
       handler: async (input: {
@@ -228,6 +229,30 @@ export const StorageServiceDefinition: ServiceDefinition = createServiceDefiniti
           input.userId,
           input.connectionId,
           input.parentFolderId,
+          (sql, params) => queryUnifiedDb(sql, params, input.env),
+        ),
+    },
+    createGoogleDriveFolder: {
+      id: 'StorageService.createGoogleDriveFolder',
+      name: 'createGoogleDriveFolder',
+      handler: async (input: { userId: string; connectionId: string; name: string; parentFolderId?: string; env?: Record<string, unknown> }) =>
+        createGoogleDriveFolderForConnection(
+          input.userId,
+          input.connectionId,
+          input.name,
+          input.parentFolderId,
+          (sql, params) => queryUnifiedDb(sql, params, input.env),
+        ),
+    },
+    renameGoogleDriveFolder: {
+      id: 'StorageService.renameGoogleDriveFolder',
+      name: 'renameGoogleDriveFolder',
+      handler: async (input: { userId: string; connectionId: string; folderId: string; name: string; env?: Record<string, unknown> }) =>
+        renameGoogleDriveFolderForConnection(
+          input.userId,
+          input.connectionId,
+          input.folderId,
+          input.name,
           (sql, params) => queryUnifiedDb(sql, params, input.env),
         ),
     },
@@ -529,6 +554,7 @@ export const DatabaseServiceFacade = {
   runtime: 'server' as const,
   deployment: 'local' as const,
   definition: DatabaseServiceDefinition,
+  get telemetry() { return databaseServiceInstance.telemetry; },
   createInstance: () => createService(DatabaseServiceDefinition),
   execute: async <TIn = unknown, TOut = unknown>(op: string, input?: TIn) => { await databaseServiceInstance.start(); return databaseServiceInstance.call<TIn, TOut>(op, input); },
 };
@@ -558,6 +584,7 @@ export const GeminiServiceFacade = {
   runtime: 'server' as const,
   deployment: 'remote' as const,
   definition: GeminiServiceDefinition,
+  get telemetry() { return geminiServiceInstance.telemetry; },
   createInstance: () => createService(GeminiServiceDefinition),
   execute: async <TIn = unknown, TOut = unknown>(op: string, input?: TIn) => { await geminiServiceInstance.start(); return geminiServiceInstance.call<TIn, TOut>(op, input); },
 };
@@ -626,6 +653,7 @@ export const SrklServiceFacade = {
   runtime: 'server' as const,
   deployment: 'remote' as const,
   definition: SrklServiceDefinition,
+  get telemetry() { return srklServiceInstance.telemetry; },
   createInstance: () => createService(SrklServiceDefinition),
   execute: async <TIn = unknown, TOut = unknown>(op: string, input?: TIn) => { await srklServiceInstance.start(); return srklServiceInstance.call<TIn, TOut>(op, input); },
 };
