@@ -1127,7 +1127,8 @@ export async function listGoogleDriveFoldersForConnection(
 }
 
 /** Validate a Drive folder for later storage on a particular workspace.
- * This MUST NOT mutate the user-owned account connection's legacy root fields. */\nexport async function selectGoogleDriveRootFolder(
+ * This MUST NOT mutate the user-owned account connection's legacy root fields. */
+export async function selectGoogleDriveRootFolder(
   userId: string,
   connectionId: string,
   folderId: string,
