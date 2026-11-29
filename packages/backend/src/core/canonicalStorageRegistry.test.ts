@@ -4,6 +4,7 @@ import {
   listCanonicalStorageConnections,
   listCanonicalStorageConnectionsWithSecrets,
   resolveCanonicalStorageConnectionSecret,
+  upsertCanonicalStorageConnection,
 } from './canonicalStorageRegistry.js';
 
 describe('canonical storage registry', () => {
@@ -117,5 +118,31 @@ describe('canonical storage credential integrity', () => {
     expect(resolved.googleAccessToken).toBe('g-access');
     expect(resolved.googleRefreshToken).toBe('g-refresh');
     expect(resolved.googleAccountId).toBe('perm-123');
+  });
+
+  it('serializes numeric Google Drive expiresAt as an ISO-8601 timestamp string', async () => {
+    const insertedParams: unknown[][] = [];
+    const expiresAtMs = 1795880000000;
+    const query = async (sql: string, params: unknown[] = []) => {
+      if (sql.includes('FROM public."ultrst-credentials"') || sql.includes('SELECT id, credentials')) {
+        return { rows: [{ id: 'system', credentials: { storageConnections: { encryptionKey: KEY, encryptionKeyVersion: 1 } } }] };
+      }
+      if (sql.includes('INSERT INTO public.srkl_provider_connections')) {
+        insertedParams.push(params);
+      }
+      return { rows: [] };
+    };
+    await upsertCanonicalStorageConnection('user-a', {
+      id: UUID,
+      provider: 'google_drive',
+      providerAccountId: 'perm-123',
+      googleAccountId: 'perm-123',
+      googleEmail: 'artist@example.test',
+      googleAccessToken: 'g-access',
+      googleRefreshToken: 'g-refresh',
+      googleAccessTokenExpiresAt: expiresAtMs,
+    }, query);
+    expect(insertedParams).toHaveLength(1);
+    expect(insertedParams[0][4]).toBe(new Date(expiresAtMs).toISOString());
   });
 });
