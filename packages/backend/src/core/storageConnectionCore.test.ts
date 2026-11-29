@@ -1,12 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import {
   deleteUserStorageConnection,
+  getStorageProviderCapabilities,
   listUserStorageConnections,
   resolveUserStorageConnectionSecret,
   resolveUserWorkspaceStorageAssociation,
   toPublicStorageConnection,
 } from './storageConnectionCore.js';
-import { getGoogleDriveOAuthConfiguration, getOrCreateStorageConnectionEncryptionKey, getStorageConnectionEncryptionKey } from './systemCredentialsCore.js';
+import {
+  getGoogleDriveOAuthClientCredentials,
+  getGoogleDriveOAuthConfiguration,
+  getOrCreateStorageConnectionEncryptionKey,
+  getStorageConnectionEncryptionKey,
+} from './systemCredentialsCore.js';
 
 describe('canonical user storage connection security contract', () => {
   it('projects an existing Luth account into an owner-only workspace profile without legacy users', async () => {
@@ -607,6 +613,36 @@ describe('canonical user storage connection security contract', () => {
 
     await expect(getGoogleDriveOAuthConfiguration(query as any))
       .rejects.toThrow(/OAuth state signing secret/i);
+  });
+
+  it('resolves client credentials and enables Drive capability without requiring redirectUri', async () => {
+    const query = async (sql: string) => {
+      if (sql.includes('SELECT id, credentials')) {
+        return {
+          rows: [{
+            id: 'system',
+            credentials: {
+              googleDriveOAuth: {
+                clientId: 'system-client-id',
+                clientSecret: 'system-client-secret-with-sufficient-length',
+              },
+            },
+          }],
+        };
+      }
+      return { rows: [] };
+    };
+
+    await expect(getGoogleDriveOAuthClientCredentials(query as any)).resolves.toEqual({
+      clientId: 'system-client-id',
+      clientSecret: 'system-client-secret-with-sufficient-length',
+    });
+    const capabilities = await getStorageProviderCapabilities(query as any);
+    expect(capabilities.find((item) => item.id === 'google_drive')).toMatchObject({
+      id: 'google_drive',
+      enabled: true,
+      canCreateConnection: true,
+    });
   });
 
   it('uses only the explicit system-owned OAuth state signing secret', async () => {
