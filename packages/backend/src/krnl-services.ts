@@ -205,7 +205,8 @@ export const StorageServiceDefinition: ServiceDefinition = createServiceDefiniti
         throw new Error('Google Drive token exchange requires a consumed broker intent.');
       },
     },
-    /** Server-only token persistence for the shared Google Drive adapter. */\n    persistGoogleDriveTokens: {
+    /** Server-only token persistence for the shared Google Drive adapter. */
+    persistGoogleDriveTokens: {
       id: 'StorageService.persistGoogleDriveTokens',
       name: 'persistGoogleDriveTokens',
       handler: async (input: {
