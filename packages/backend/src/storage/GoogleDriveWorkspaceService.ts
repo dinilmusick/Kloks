@@ -153,7 +153,7 @@ export class GoogleDriveWorkspaceService {
   constructor(options: GoogleDriveWorkspaceOptions) {
     if (!options.clientId?.trim()) throw new Error('Google Drive OAuth client ID is required.');
     this.options = options;
-    this.fetcher = options.fetcher || fetch;
+    this.fetcher = options.fetcher || ((input, init) => fetch(input, init));
     this.tokens = { ...(options.tokens || { accessToken: '' }) };
   }
 
@@ -361,7 +361,8 @@ export class GoogleDriveWorkspaceService {
     headers.set('Authorization', `Bearer ${token}`);
     let response: Response;
     try {
-      response = await this.fetcher(
+      const fetcher = this.fetcher;
+      response = await fetcher(
         path.startsWith('https://') ? path : `${GOOGLE_API_URL}/${path.replace(/^\/+/, '')}`,
         {
           ...init,
