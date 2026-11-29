@@ -20,6 +20,8 @@ export type {
 export {
   listUserStorageConnections,
   listGoogleDriveFoldersForConnection,
+  createGoogleDriveFolderForConnection,
+  renameGoogleDriveFolderForConnection,
   selectGoogleDriveRootFolder,
   getGoogleDriveAccountIdentityForUser,
   testGoogleDriveConnectionForUser,
