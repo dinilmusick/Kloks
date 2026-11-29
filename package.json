@@ -1,6 +1,6 @@
 {
   "name": "@ultrst-armada/kloks",
-  "version": "3.0.29",
+  "version": "3.0.30",
   "private": false,
   "publishConfig": {
     "access": "public",
@@ -127,7 +127,7 @@
       "import": "./packages/client/dist/index.js",
       "default": "./packages/client/dist/index.js"
     },
-    "./development": {
+    \"./development\": {
       "types": "./packages/backend/dist/development/index.d.ts",
       "import": "./packages/backend/dist/development/index.js",
       "default": "./packages/backend/dist/development/index.js"
@@ -312,7 +312,7 @@
       "import": "./packages/backend/dist/storage-workspace.js",
       "default": "./packages/backend/dist/storage-workspace.js"
     },
-    "./backend/node": {
+    "./backend/node\": {
       "types": "./packages/backend/dist/node.d.ts",
       "import": "./packages/backend/dist/node.js",
       "default": "./packages/backend/dist/node.js"
@@ -368,13 +368,13 @@
     "boundary": "node scripts/architecture-boundary.mjs",
     "boundary:clean-room": "node scripts/clean-room-boundary.mjs",
     "boundary:relative": "node scripts/relative-package-boundary.mjs",
-    "verify:package-exports": "node scripts/verify-package-exports.mjs"
+    "verify:package-exports\": \"node scripts/verify-package-exports.mjs"
   },
   "dependencies": {
     "@dinilmusick/gutts": "2.2.5",
     "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
     "@webcontainer/api": "^1.6.4",
-    "quickjs-emscripten-core": "0.32.0",
+    \"quickjs-emscripten-core\": \"0.32.0\",
     "ws": "^8.18.0",
     "zod": "^3.24.1",
     "zustand": "^5.0.15"
@@ -429,7 +429,7 @@
     "type": "git",
     "url": "git+https://github.com/dinilmusick/Kloks.git"
   },
-  "pnpm": {
+  \"pnpm\": {
     "onlyBuiltDependencies": [
       "@dinilmusick/gutts"
     ]
