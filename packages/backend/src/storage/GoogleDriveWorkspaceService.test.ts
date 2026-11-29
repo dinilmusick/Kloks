@@ -345,6 +345,24 @@ describe('Fetch-native canonical Google Drive workspace service', () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
+  it('invokes fetcher without binding this to the service instance', async () => {
+    const service = new GoogleDriveWorkspaceService({
+      clientId: 'client-id',
+      tokens: { accessToken: 'access-token' },
+      fetcher: async function (this: unknown) {
+        if (this !== undefined) {
+          throw new TypeError('Illegal invocation');
+        }
+        return jsonResponse({ user: { permissionId: 'worker-safe-account', emailAddress: 'worker@example.test' } });
+      } as typeof fetch,
+    });
+
+    await expect(service.getAccountIdentity()).resolves.toEqual({
+      accountId: 'worker-safe-account',
+      email: 'worker@example.test',
+    });
+  });
+
   it('returns stable Google account identity, browses folders and persists the selected root as metadata', async () => {
     const fetcher = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(jsonResponse({
