@@ -44,6 +44,7 @@ async function resolveWorkspaceConnectionForUser(
 ): Promise<Record<string, any> | null> {
   // Cloud workspaces must retain their own opaque connection association.
   // Never substitute a user's primary/first connection for a missing ID.
+  // Multiple workspaces owned by the same verified user may share a connection ID.
   const provider = String(workspace?.storageProvider || '').trim().toLowerCase();
   const connectionId = String(workspace?.storageConnectionId || '').trim();
   if (!connectionId || !['backblaze_b2', 'google_drive'].includes(provider)) return null;
@@ -55,13 +56,6 @@ async function resolveWorkspaceConnectionForUser(
     provider,
   );
   if (!connection || connection.enabled === false || connection.provider !== provider) return null;
-  const association = await queryUnifiedDb(
-    'SELECT workspace_id FROM public.srkl_provider_accounts WHERE id = $1::uuid AND owner_user_id = $2 LIMIT 1',
-    [connectionId, userId],
-    env,
-  );
-  const assignedWorkspaceId = association.rows?.[0]?.workspace_id;
-  if (assignedWorkspaceId && String(assignedWorkspaceId) !== String(workspace.id)) return null;
   return { ...connection, __ownerUserId: userId };
 }
 
@@ -457,8 +451,8 @@ export async function deleteWorkspace(userId: string, wsId: string, env?: Record
   }
   if (targetWs?.storageConnectionId && requiresOwnedCloudConnection) {
     await queryUnifiedDb(
-      'UPDATE public.srkl_provider_accounts SET workspace_id = NULL WHERE id = $1::uuid AND owner_user_id = $2',
-      [targetWs.storageConnectionId, user.id],
+      'UPDATE public.srkl_provider_accounts SET workspace_id = NULL WHERE id = $1::uuid AND owner_user_id = $2 AND workspace_id = $3',
+      [targetWs.storageConnectionId, user.id, wsId],
       env,
     );
   }
