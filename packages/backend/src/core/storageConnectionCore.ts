@@ -783,6 +783,7 @@ export async function resolveUserWorkspaceStorageAssociation(
   connectionId: string,
   folderPrefix: string,
   query: StorageQuery = DEFAULT_QUERY,
+  workspaceId?: string,
 ): Promise<Record<string, any> | null> {
   if (!userId?.trim() || !connectionId?.trim()) return null;
   const requestedPrefix = normalizeWorkspaceAssociationPrefix(folderPrefix);
@@ -797,6 +798,7 @@ export async function resolveUserWorkspaceStorageAssociation(
   );
   const matches = workspaces.filter((workspace: any) => {
     if (!workspace || typeof workspace !== 'object' || !String(workspace.id || '').trim()) return false;
+    if (workspaceId && String(workspace.id) !== String(workspaceId)) return false;
     if (String(workspace.storageConnectionId || '').trim() !== connectionId) return false;
     const provider = String(workspace.storageProvider || '').toLowerCase();
     if (provider && !['backblaze_b2', 'google_drive'].includes(provider)) return false;
@@ -1125,8 +1127,7 @@ export async function listGoogleDriveFoldersForConnection(
 }
 
 /** Validate a Drive folder for later storage on a particular workspace.
- * This MUST NOT mutate the user-owned account connection's legacy root fields. */
-export async function selectGoogleDriveRootFolder(
+ * This MUST NOT mutate the user-owned account connection's legacy root fields. */\nexport async function selectGoogleDriveRootFolder(
   userId: string,
   connectionId: string,
   folderId: string,
