@@ -68,6 +68,7 @@ async function getGoogleDriveClient(
   connection: any,
   env?: Record<string, unknown>,
 ) {
+  if (connection?.__driveClient) return connection.__driveClient;
   const userId = String(connection?.__ownerUserId || workspace?.__ownerUserId || '').trim();
   const connectionId = String(connection?.id || workspace?.storageConnectionId || '').trim();
   if (!userId || !connectionId) {

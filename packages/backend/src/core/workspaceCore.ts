@@ -18,6 +18,24 @@ function appProfile(profiles: Record<string, any>, appId: string): Record<string
   if (!profiles[appId] || typeof profiles[appId] !== 'object') profiles[appId] = {};
   return profiles[appId];
 }
+
+function slugSegment(value: string, fallback: string): string {
+  return value.toLowerCase().trim().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || fallback;
+}
+
+function resolveWorkspaceUserSlug(user: Record<string, any>): string {
+  const rawUsername = typeof user.username === 'string' ? user.username.trim() : '';
+  const rawName = typeof user.name === 'string' ? user.name.trim() : '';
+  const rawEmail = typeof user.email === 'string' ? user.email.trim() : '';
+  const emailHandle = rawEmail.includes('@') ? rawEmail.split('@')[0].trim() : '';
+  const candidate = (rawUsername && !/^luth_/i.test(rawUsername) ? rawUsername : '')
+    || (rawName && !rawName.includes('@') ? rawName : '')
+    || emailHandle
+    || rawUsername
+    || 'user';
+  return slugSegment(candidate, 'user');
+}
+
 async function resolveWorkspaceConnectionForUser(
   userId: string,
   _profiles: Record<string, any>,
@@ -222,8 +240,13 @@ export async function createWorkspace(userId: string, wsData: any, env?: Record<
   const wsName = String(wsData?.name || 'New Workspace').trim();
   if (!wsName) throw new Error('Workspace name is required.');
   const wsId = String(wsData?.id || `ws-${appId}-${crypto.randomUUID()}`);
-  const userName = String(user.username || user.name || 'user');
-  const folderKey = `ultrst_${appId}_${userName.toLowerCase().replace(/[^a-z0-9]/g, '_')}_${wsName.toLowerCase().replace(/[^a-z0-9]/g, '_')}`;
+  const userSlug = resolveWorkspaceUserSlug(user);
+  const baseFolderKey = `ultrst_${slugSegment(appId, 'app')}_${userSlug}_${slugSegment(wsName, 'workspace')}`;
+  const folderKey = workspaces.some((existing: any) =>
+    existing && (existing.localFolderKey === baseFolderKey || existing.localFolderName === baseFolderKey),
+  )
+    ? `${baseFolderKey}_${wsId.slice(-6)}`
+    : baseFolderKey;
 
   const requestedStorage = wsData?.storage && typeof wsData.storage === 'object' ? wsData.storage : {};
   const storageProvider = String(wsData?.storageProvider || requestedStorage.provider || 'local_fs').toLowerCase();
@@ -291,6 +314,7 @@ export async function createWorkspace(userId: string, wsData: any, env?: Record<
       await drive.getAccountIdentity();
       const folder = await drive.selectRootFolder(requestedRootFolderId);
       googleRootFolder = { id: folder.id, name: folder.name };
+      connection = { ...connection, __driveClient: drive };
     }
   }
 
@@ -333,17 +357,28 @@ export async function createWorkspace(userId: string, wsData: any, env?: Record<
     }
     await syncWorkspaceCreateToBucket(newWs, connection, env);
   } catch (error) {
-    // Roll back the workspace association when its selected persistent storage
-    // cannot be initialized. Never leave a successful-looking ghost workspace.
+    // Roll back both the profile workspace entry and provider account association
+    // when persistent storage initialization fails.
     app.workspaces = workspaces.filter((workspace: any) => workspace.id !== wsId);
     app.activeWorkspaceId = app.activeWorkspaceId === wsId
       ? (app.workspaces[0]?.id || null)
       : app.activeWorkspaceId;
-    await queryUnifiedDb(
-      `UPDATE ${table} SET app_profiles = $1, updated_at = NOW() WHERE id = $2`,
-      [JSON.stringify(profiles), user.id],
-      env,
-    );
+    try {
+      if (storageConnectionId && storageProvider !== 'local_fs') {
+        await queryUnifiedDb(
+          'UPDATE public.srkl_provider_accounts SET workspace_id = NULL WHERE id = $1::uuid AND owner_user_id = $2 AND workspace_id = $3',
+          [storageConnectionId, user.id, wsId],
+          env,
+        );
+      }
+      await queryUnifiedDb(
+        `UPDATE ${table} SET app_profiles = $1, updated_at = NOW() WHERE id = $2`,
+        [JSON.stringify(profiles), user.id],
+        env,
+      );
+    } catch {
+      // Preserve the original initialization error if rollback fails.
+    }
     throw error;
   }
 
