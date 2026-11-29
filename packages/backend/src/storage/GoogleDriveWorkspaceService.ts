@@ -54,7 +54,8 @@ export interface GoogleDriveWorkspaceOptions {
   clientId: string;
   /** Server-side OAuth client secret. Never include it in persisted connection metadata. */
   clientSecret?: string;
-  redirectUri: string;
+  /** Required only for authorization-code initiation/exchange; unused for saved-token API & refresh calls. */
+  redirectUri?: string;
   /** Credentials loaded by the server-side connection owner. */
   tokens?: GoogleDriveWorkspaceTokens;
   rootFolderId?: string;
@@ -151,7 +152,6 @@ export class GoogleDriveWorkspaceService {
 
   constructor(options: GoogleDriveWorkspaceOptions) {
     if (!options.clientId?.trim()) throw new Error('Google Drive OAuth client ID is required.');
-    if (!options.redirectUri?.trim()) throw new Error('Google Drive OAuth redirect URI is required.');
     this.options = options;
     this.fetcher = options.fetcher || fetch;
     this.tokens = { ...(options.tokens || { accessToken: '' }) };
@@ -182,7 +182,7 @@ export class GoogleDriveWorkspaceService {
   }
 
   static createAuthorizationUrl(
-    options: Pick<GoogleDriveWorkspaceOptions, 'clientId' | 'redirectUri'>,
+    options: { clientId: string; redirectUri: string },
     state: string,
     scopes: string[] = [GOOGLE_DRIVE_WORKSPACE_SCOPE],
     codeChallenge?: string,
@@ -223,7 +223,7 @@ export class GoogleDriveWorkspaceService {
   }
 
   static async exchangeAuthorizationCode(
-    options: Pick<GoogleDriveWorkspaceOptions, 'clientId' | 'clientSecret' | 'redirectUri' | 'fetcher' | 'persistTokens'>,
+    options: Pick<GoogleDriveWorkspaceOptions, 'clientId' | 'clientSecret' | 'fetcher' | 'persistTokens'> & { redirectUri: string },
     code: string,
     existingRefreshToken?: string,
     codeVerifier?: string,

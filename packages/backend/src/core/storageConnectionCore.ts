@@ -16,7 +16,7 @@ import {
   type GoogleDriveWorkspaceTokens,
 } from '../storage/GoogleDriveWorkspaceService.js';
 import { queryUnifiedDb } from './unifiedDb.js';
-import { getGoogleDriveOAuthConfiguration, getOrCreateStorageConnectionEncryptionKey, getStorageConnectionEncryptionKey } from './systemCredentialsCore.js';
+import { getGoogleDriveOAuthClientCredentials, getGoogleDriveOAuthConfiguration, getOrCreateStorageConnectionEncryptionKey, getStorageConnectionEncryptionKey } from './systemCredentialsCore.js';
 import { listCanonicalStorageConnections, listCanonicalStorageConnectionsWithSecrets, resolveCanonicalStorageConnectionSecret, upsertCanonicalStorageConnection, setPrimaryCanonicalStorageConnection, deleteCanonicalStorageConnection, createCanonicalBackblazeStorageConnection, withStorageErrorCode } from './canonicalStorageRegistry.js';
 
 export type StorageProviderId = 'backblaze_b2' | 'google_drive';
@@ -668,7 +668,7 @@ async function persistStorageConnectionCollection(
   await writeUserProfiles(record, query);
 }
 
-/** Set the primary marker/** Set the primary marker without changing an existing workspace's explicit association. */
+/** Set the primary marker without changing an existing workspace's explicit association. */
 async function legacySetPrimaryUserStorageConnection(
   userId: string,
   connectionId: string,
@@ -956,7 +956,7 @@ export async function getStorageProviderCapabilities(
   let googleOAuthConfigured = false;
   let googleOAuthError = 'Google Drive OAuth system configuration is missing from public."ultrst-credentials" (id="system").';
   try {
-    await getSystemGoogleOAuthConfiguration(query);
+    await getGoogleDriveOAuthClientCredentials(query);
     googleOAuthConfigured = true;
   } catch (error) {
     googleOAuthError = error instanceof Error ? error.message : googleOAuthError;
@@ -1023,7 +1023,7 @@ export async function createGoogleDriveWorkspaceClient(
     throw withStorageErrorCode(new Error('Google Drive connection was not found or is disabled for this user.'), 'GOOGLE_DRIVE_CONNECTION_NOT_FOUND');
   }
 
-  const system = await getSystemGoogleOAuthConfiguration(query);
+  const system = await getGoogleDriveOAuthClientCredentials(query);
   const tokens: GoogleDriveWorkspaceTokens = {
     accessToken: String(connection.googleAccessToken || ''),
     ...(connection.googleRefreshToken ? { refreshToken: String(connection.googleRefreshToken) } : {}),
@@ -1044,7 +1044,6 @@ export async function createGoogleDriveWorkspaceClient(
   const createService = (selectedRoot: string) => new GoogleDriveWorkspaceService({
     clientId: system.clientId,
     clientSecret: system.clientSecret,
-    redirectUri: system.redirectUri,
     tokens,
     rootFolderId: selectedRoot,
     googleAccountId: String(connection.googleAccountId || ''),
