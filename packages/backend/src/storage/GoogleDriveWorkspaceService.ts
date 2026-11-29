@@ -114,6 +114,14 @@ function quoteDriveQuery(value: string): string {
   return value.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 }
 
+function validateFolderName(name: string): string {
+  const trimmed = String(name || '').trim();
+  if (!trimmed || trimmed.length > 255 || trimmed.includes('/') || trimmed.includes('\0') || trimmed === '.' || trimmed === '..') {
+    throw new Error('A valid Google Drive folder name is required.');
+  }
+  return trimmed;
+}
+
 async function parseJson(response: Response): Promise<any> {
   try {
     return await response.json();
@@ -522,6 +530,66 @@ export class GoogleDriveWorkspaceService {
       parentIds: file.parents || [],
       modifiedAt: file.modifiedTime ? Date.parse(file.modifiedTime) : 0,
     }] : []);
+  }
+
+  async createFolder(name: string, parentFolderId = this.options.rootFolderId || 'root'): Promise<GoogleDriveWorkspaceFolder> {
+    const folderName = validateFolderName(name);
+    await this.assertFolderWithinRoot(parentFolderId);
+    const existing = await this.findChild(parentFolderId, folderName);
+    if (existing) {
+      throw new Error(`A Google Drive folder named “${folderName}” already exists here.`);
+    }
+    const data = await parseJson(await this.api('files?supportsAllDrives=true&fields=id,name,mimeType,parents,modifiedTime', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: folderName,
+        mimeType: FOLDER_MIME_TYPE,
+        parents: [parentFolderId],
+      }),
+    }));
+    if (!data?.id || !data?.name) {
+      throw new Error('Google Drive did not return the created folder.');
+    }
+    return {
+      id: data.id,
+      name: data.name,
+      mimeType: data.mimeType || FOLDER_MIME_TYPE,
+      parentIds: data.parents || [parentFolderId],
+      modifiedAt: data.modifiedTime ? Date.parse(data.modifiedTime) : Date.now(),
+    };
+  }
+
+  async renameFolder(folderId: string, newName: string): Promise<GoogleDriveWorkspaceFolder> {
+    const trimmedId = String(folderId || '').trim();
+    if (!trimmedId || trimmedId === 'root') {
+      throw new Error('The root Google Drive folder cannot be renamed.');
+    }
+    const folderName = validateFolderName(newName);
+    await this.assertFolderWithinRoot(trimmedId);
+    const current = await this.resolveFolder(trimmedId);
+    const parentId = current.parentIds[0];
+    if (parentId) {
+      const sibling = await this.findChild(parentId, folderName);
+      if (sibling && sibling.id !== trimmedId) {
+        throw new Error(`A Google Drive folder named “${folderName}” already exists here.`);
+      }
+    }
+    const data = await parseJson(await this.api(`files/${encodeURIComponent(trimmedId)}?supportsAllDrives=true&fields=id,name,mimeType,parents,modifiedTime`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: folderName }),
+    }));
+    if (!data?.id || !data?.name) {
+      throw new Error('Google Drive did not confirm the folder rename.');
+    }
+    return {
+      id: data.id,
+      name: data.name,
+      mimeType: data.mimeType || FOLDER_MIME_TYPE,
+      parentIds: data.parents || current.parentIds,
+      modifiedAt: data.modifiedTime ? Date.parse(data.modifiedTime) : Date.now(),
+    };
   }
 
   async resolveFolder(folderId: string): Promise<GoogleDriveWorkspaceFolder> {
