@@ -69,6 +69,7 @@ async function assertPersistedWorkspaceAssociation(
     String(connection.id),
     folderPrefix,
     (sql, params) => queryUnifiedDb(sql, params, env),
+    String(workspace?.id || ''),
   );
   if (!persisted || String(persisted.id) !== String(workspace?.id)) {
     throw new Error('Cloud workspace synchronization requires the persisted workspace-to-connection association.');
