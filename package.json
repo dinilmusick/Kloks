@@ -1,6 +1,6 @@
 {
   "name": "@ultrst-armada/kloks",
-  "version": "3.0.25",
+  "version": "3.0.26",
   "private": false,
   "publishConfig": {
     "access": "public",
