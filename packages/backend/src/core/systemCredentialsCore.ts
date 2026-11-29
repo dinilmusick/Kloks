@@ -22,6 +22,11 @@ export interface GoogleDriveOAuthConfiguration {
   stateSecret: string;
 }
 
+export interface GoogleDriveOAuthClientCredentials {
+  clientId: string;
+  clientSecret: string;
+}
+
 function parseCredentials(value: unknown): Record<string, any> {
   if (typeof value === 'string') {
     try {
@@ -88,6 +93,32 @@ export async function getSystemCredentialsRecord(
     ...(row.created_at ? { created_at: new Date(row.created_at).toISOString() } : {}),
     ...(row.updated_at ? { updated_at: new Date(row.updated_at).toISOString() } : {}),
   };
+}
+
+/**
+ * Resolves only the OAuth client ID and secret needed for saved-token API calls
+ * and refresh_token exchanges (where redirectUri and stateSecret are unused).
+ */
+export async function getGoogleDriveOAuthClientCredentials(
+  queryDb: SystemQuery,
+): Promise<GoogleDriveOAuthClientCredentials> {
+  const record = await getSystemCredentialsRecord(queryDb, 'system');
+  const root = record.credentials || {};
+  const oauth = root.googleDriveOAuth || root.googleOAuth || {};
+  const clientId = typeof oauth.clientId === 'string' ? oauth.clientId.trim() : '';
+  const clientSecret = typeof oauth.clientSecret === 'string' ? oauth.clientSecret.trim() : '';
+
+  const missing: string[] = [];
+  if (!clientId) missing.push('client ID');
+  if (!clientSecret) missing.push('client secret');
+
+  if (missing.length) {
+    throw new Error(
+      `[STORAGE_PROVIDER_CONFIGURATION_MISSING] Google Drive OAuth system configuration is incomplete: ${missing.join(', ')}. Configure system.ultrst-credentials.googleDriveOAuth.`,
+    );
+  }
+
+  return { clientId, clientSecret };
 }
 
 /**
