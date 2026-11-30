@@ -9,6 +9,7 @@ import { resolveSystemDatabaseUrlCandidates, tryResolveSystemDatabaseUrl } from 
 let neon: any;
 type SystemEnvironmentResolver = () => Record<string, unknown>;
 let defaultSystemEnvironmentResolver: SystemEnvironmentResolver | null = null;
+let luthHydratedSystemDatabase: { primary?: string; fallbacks?: string[] } | null = null;
 
 /** Installed only by the explicit Node backend entrypoint. */
 export function configureUnifiedDatabaseEnvironmentResolver(
@@ -17,8 +18,30 @@ export function configureUnifiedDatabaseEnvironmentResolver(
   defaultSystemEnvironmentResolver = resolver;
 }
 
+/** Hydrated at runtime by PortableBff when Luth hands off systemDatabase on /seal or /inspect. */
+export function configureLuthHydratedSystemDatabase(
+  config: { primary?: string; fallbacks?: string[] } | null,
+): void {
+  luthHydratedSystemDatabase = config && config.primary ? config : null;
+}
+
 function defaultSystemEnvironment(): Record<string, unknown> {
   return defaultSystemEnvironmentResolver?.() || {};
+}
+
+function withLuthHydratedFallback(effective: Record<string, unknown>): Record<string, unknown> {
+  if (resolveSystemDatabaseUrlCandidates(effective).length > 0) return effective;
+  if (!luthHydratedSystemDatabase?.primary) return effective;
+  return {
+    ...effective,
+    SYSTEM_DATABASE_URL: luthHydratedSystemDatabase.primary,
+    ...(luthHydratedSystemDatabase.fallbacks?.[0]
+      ? { SYSTEM_DATABASE_URL_2: luthHydratedSystemDatabase.fallbacks[0] }
+      : {}),
+    ...(luthHydratedSystemDatabase.fallbacks?.[1]
+      ? { SYSTEM_DATABASE_URL_3: luthHydratedSystemDatabase.fallbacks[1] }
+      : {}),
+  };
 }
 
 export interface UnifiedQueryResult<T = any> {
@@ -48,11 +71,13 @@ export function getUnifiedDbUrl(env?: Record<string, unknown>): string {
   // A complete Fetch binding object is authoritative, including explicit
   // undefined values. Partial service contexts may inherit only the Node
   // resolver installed by /backend/node; Worker builds have no such resolver.
-  const effective = env === undefined
-    ? defaultSystemEnvironment()
-    : hasCanonicalBindings
-      ? supplied
-      : { ...defaultSystemEnvironment(), ...supplied };
+  const effective = withLuthHydratedFallback(
+    env === undefined
+      ? defaultSystemEnvironment()
+      : hasCanonicalBindings
+        ? supplied
+        : { ...defaultSystemEnvironment(), ...supplied },
+  );
   return tryResolveSystemDatabaseUrl(effective) || '';
 }
 
@@ -98,11 +123,13 @@ export async function queryUnifiedDb<T = any>(
     'SYSTEM_DATABASE_URL_2',
     'SYSTEM_DATABASE_URL_3',
   ].some((key) => Object.prototype.hasOwnProperty.call(supplied, key));
-  const effectiveEnv = env === undefined
-    ? defaultSystemEnvironment()
-    : hasCanonicalBindings
-      ? supplied
-      : { ...defaultSystemEnvironment(), ...supplied };
+  const effectiveEnv = withLuthHydratedFallback(
+    env === undefined
+      ? defaultSystemEnvironment()
+      : hasCanonicalBindings
+        ? supplied
+        : { ...defaultSystemEnvironment(), ...supplied },
+  );
   const databaseUrls = resolveSystemDatabaseUrlCandidates(effectiveEnv);
   if (databaseUrls.length === 0) {
     throw new Error(
