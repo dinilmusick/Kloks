@@ -337,11 +337,15 @@ export async function createWorkspace(userId: string, wsData: any, env?: Record<
   app.workspaces = workspaces;
   app.activeWorkspaceId = wsId;
   if (storageConnectionId && storageProvider !== 'local_fs') {
-    await queryUnifiedDb(
-      'UPDATE public.srkl_provider_accounts SET workspace_id = $1 WHERE id = $2::uuid AND owner_user_id = $3 AND provider_id = $4',
-      [wsId, storageConnectionId, user.id, storageProvider],
-      env,
-    );
+    try {
+      await queryUnifiedDb(
+        'UPDATE public.srkl_provider_accounts SET workspace_id = $1 WHERE id::text = $2 AND owner_user_id = $3 AND provider_id = $4',
+        [wsId, storageConnectionId, user.id, storageProvider],
+        env,
+      );
+    } catch (error) {
+      if (!isMissingProfileRelation(error)) throw error;
+    }
   }
   await queryUnifiedDb(`UPDATE ${table} SET app_profiles = $1, updated_at = NOW() WHERE id = $2`, [JSON.stringify(profiles), user.id], env);
 
@@ -360,7 +364,7 @@ export async function createWorkspace(userId: string, wsData: any, env?: Record<
     try {
       if (storageConnectionId && storageProvider !== 'local_fs') {
         await queryUnifiedDb(
-          'UPDATE public.srkl_provider_accounts SET workspace_id = NULL WHERE id = $1::uuid AND owner_user_id = $2 AND workspace_id = $3',
+          'UPDATE public.srkl_provider_accounts SET workspace_id = NULL WHERE id::text = $1 AND owner_user_id = $2 AND workspace_id = $3',
           [storageConnectionId, user.id, wsId],
           env,
         );
@@ -450,11 +454,15 @@ export async function deleteWorkspace(userId: string, wsId: string, env?: Record
     await syncWorkspaceDeleteToBucket(targetWs, conn, env);
   }
   if (targetWs?.storageConnectionId && requiresOwnedCloudConnection) {
-    await queryUnifiedDb(
-      'UPDATE public.srkl_provider_accounts SET workspace_id = NULL WHERE id = $1::uuid AND owner_user_id = $2 AND workspace_id = $3',
-      [targetWs.storageConnectionId, user.id, wsId],
-      env,
-    );
+    try {
+      await queryUnifiedDb(
+        'UPDATE public.srkl_provider_accounts SET workspace_id = NULL WHERE id::text = $1 AND owner_user_id = $2 AND workspace_id = $3',
+        [targetWs.storageConnectionId, user.id, wsId],
+        env,
+      );
+    } catch (error) {
+      if (!isMissingProfileRelation(error)) throw error;
+    }
   }
 
   app.workspaces = app.workspaces.filter((w: any) => w.id !== wsId);
