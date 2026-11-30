@@ -234,7 +234,12 @@ export function createPortableApplicationOAuthBff(
         ...(typeof tokens.refresh_token==='string'
           ?{refreshToken:tokens.refresh_token}:{})}),
     });
-    if(!sealed.ok)return json({error:'APP_SESSION_SEAL_DENIED'},503);
+    if(!sealed.ok){
+      const err=await sealed.json().catch(()=>null) as {error?:unknown}|null;
+      const reason=typeof err?.error==='string'&&/^[A-Z0-9_]{4,90}$/.test(err.error)
+        ?err.error:undefined;
+      return json({error:'APP_SESSION_SEAL_DENIED',...(reason?{reason}:{})},503);
+    }
     const body=await sealed.json() as {envelope?:unknown;expiresAt?:unknown};
     if(typeof body.envelope!=='string'||body.envelope.length>3500||
        !/^s1\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]+$/.test(body.envelope))

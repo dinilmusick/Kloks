@@ -78,6 +78,27 @@ describe('APP_URL-only Luth-backed canonical OAuth BFF',()=>{
     expect(sealed?.init?.headers).toMatchObject({authorization:'Bearer '+token});
     expect(JSON.stringify(await response.text())).not.toContain(token);
   });
+  it('surfaces sanitized Luth denial reason when app-session seal fails',async()=>{
+    const request=new Request(base+'/start?next=%2Fworkspace');
+    const started=(await handler('/api/auth/oidc/start').handle(request))!;
+    const startLocation=new URL(started.headers.get('location')||'');
+    vi.stubGlobal('fetch',vi.fn(async(input:string)=>{
+      if(String(input)===authIssuer+'/oauth2/token')
+        return Response.json({access_token:token,refresh_token:refresh,expires_in:3600});
+      if(String(input)===issuer+'/api/app-session/v1/seal')
+        return Response.json({error:'OFFICIAL_OAUTH_TOKEN_INVALID'},{status:401});
+      throw new Error('unexpected provider route '+String(input));
+    }));
+    const callbackUrl=base+'/callback?state='+startLocation.searchParams.get('state')+
+      '&iss='+encodeURIComponent(authIssuer)+'&code=one-time-oauth-code-123456789';
+    const callback=new Request(callbackUrl,{headers:{cookie:flowCookie(started)}});
+    const response=(await createCanonicalApplicationOAuthBff(callback,env,'aiko').handle(callback))!;
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({
+      error:'APP_SESSION_SEAL_DENIED',
+      reason:'OFFICIAL_OAUTH_TOKEN_INVALID',
+    });
+  });
   it('returns a verified principal without exposing an access token',async()=>{
     const request=new Request(base+'/session',
       {headers:{cookie:'__Host-ultrst_oidc_session='+envelope}});
