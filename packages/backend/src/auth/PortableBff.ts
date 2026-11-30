@@ -1,8 +1,27 @@
 import type { OAuthBffSession } from './OidcBff.js';
+import { configureLuthHydratedSystemDatabase } from '../core/unifiedDb.js';
 import {
   portableAuthConfiguration, randomBase64, challengeOf, encodeFlow, decodeFlow,
   cookieName, cookie, getCookie, localReturnTo, json, type PortableAuthEnvironment,
 } from './PortableBffHttp.js';
+
+function applyLuthSystemDatabase(env: PortableAuthEnvironment, raw: unknown): void {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
+  const record = raw as { primary?: unknown; fallbacks?: unknown };
+  const primary = typeof record.primary === 'string' && /^postgres(?:ql)?:\/\//i.test(record.primary.trim())
+    ? record.primary.trim()
+    : '';
+  if (!primary) return;
+  const fallbacks = Array.isArray(record.fallbacks)
+    ? record.fallbacks
+        .filter((item): item is string => typeof item === 'string' && /^postgres(?:ql)?:\/\//i.test(item.trim()))
+        .map(item => item.trim())
+    : [];
+  if (!env.SYSTEM_DATABASE_URL) env.SYSTEM_DATABASE_URL = primary;
+  if (!env.SYSTEM_DATABASE_URL_2 && fallbacks[0]) env.SYSTEM_DATABASE_URL_2 = fallbacks[0];
+  if (!env.SYSTEM_DATABASE_URL_3 && fallbacks[1]) env.SYSTEM_DATABASE_URL_3 = fallbacks[1];
+  configureLuthHydratedSystemDatabase({ primary, fallbacks });
+}
 
 type Flow={state:string;verifier:string;clientId:string;issuer:string;returnTo:string;at:number};
 type TokenResponse={access_token?:unknown;refresh_token?:unknown;expires_in?:unknown};
@@ -240,10 +259,11 @@ export function createPortableApplicationOAuthBff(
         ?err.error:undefined;
       return json({error:'APP_SESSION_SEAL_DENIED',...(reason?{reason}:{})},503);
     }
-    const body=await sealed.json() as {envelope?:unknown;expiresAt?:unknown};
+    const body=await sealed.json() as {envelope?:unknown;expiresAt?:unknown;systemDatabase?:unknown};
     if(typeof body.envelope!=='string'||body.envelope.length>3500||
        !/^s1\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]+$/.test(body.envelope))
       return json({error:'APP_SESSION_ENVELOPE_INVALID'},503);
+    applyLuthSystemDatabase(env, body.systemDatabase);
     const response=new Response(null,{status:303,
       headers:{location:new URL(localReturnTo(flow.returnTo),config.appOrigin).href,
         'cache-control':'no-store','referrer-policy':'no-referrer'}});
@@ -265,6 +285,7 @@ export function createPortableApplicationOAuthBff(
     if(value.authenticated!==true||typeof value.user?.id!=='string'||
        typeof value.user.email!=='string'||typeof value.session?.id!=='string'||
        typeof value.session.expiresAt!=='string')return {session:null};
+    applyLuthSystemDatabase(env, value.systemDatabase);
     const renewal=typeof value.envelope==='string'&&
       /^s1\.[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]+$/.test(value.envelope)&&
       value.envelope.length<=3500?value.envelope:undefined;
