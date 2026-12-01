@@ -15,11 +15,20 @@ beforeEach(()=>{
   requests=[];
   vi.stubGlobal('fetch',vi.fn(async(input:string,init?:RequestInit)=>{
     requests.push({url:String(input),init});
-    if(String(input).startsWith(issuer+'/api/app-session/v1/client?')){
-      const lookup=new URL(String(input));
-      expect(lookup.searchParams.get('appId')).toBe('aiko');
-      expect(lookup.searchParams.get('origin')).toBe(origin);
-      return Response.json({appId:'aiko',clientId,redirectUri:base+'/callback'});
+    if(String(input)===authIssuer+'/oauth2/register'){
+      expect(init?.method).toBe('POST');
+      const data=JSON.parse(String(init?.body)) as Record<string,unknown>;
+      expect(data).toMatchObject({
+        client_name:'aiko',redirect_uris:[base+'/callback'],
+        token_endpoint_auth_method:'none',
+        response_types:['code'],
+        grant_types:['authorization_code','refresh_token'],
+      });
+      return Response.json({
+        client_id:clientId,token_endpoint_auth_method:'none',
+        redirect_uris:[base+'/callback'],
+        grant_types:['authorization_code','refresh_token'],
+      },{status:201});
     }
     if(String(input)===authIssuer+'/oauth2/token')
       return Response.json({access_token:token,refresh_token:refresh,expires_in:3600});
@@ -58,8 +67,8 @@ describe('APP_URL-only Luth-backed canonical OAuth BFF',()=>{
     expect(flowCookie(response!)).toMatch(/__Host-ultrst_oidc_flow=/);
     expect(response?.headers.get('set-cookie')).toContain('HttpOnly');
     expect(response?.headers.get('set-cookie')).toContain('Secure');
-    expect(requests.map(x=>new URL(x.url).pathname)).toEqual(['/api/app-session/v1/client']);
-    expect(requests[0].init?.method).toBe('GET');
+    expect(requests.map(x=>new URL(x.url).pathname)).toEqual(['/api/auth/oauth2/register']);
+    expect(requests[0].init?.method).toBe('POST');
   });
   it('exchanges code on same origin and seals tokens with Luth, never returns browser bearer',async()=>{
     const request=new Request(base+'/start?next=%2Fworkspace');
@@ -76,6 +85,9 @@ describe('APP_URL-only Luth-backed canonical OAuth BFF',()=>{
     expect(setCookies.some(s=>s.includes('__Host-ultrst_oidc_flow=;'))).toBe(true);
     const sealed=requests.find(x=>x.url===issuer+'/api/app-session/v1/seal');
     expect(sealed?.init?.headers).toMatchObject({authorization:'Bearer '+token});
+    const sealBody=JSON.parse(String(sealed?.init?.body)) as Record<string,unknown>;
+    expect(sealBody.clientId).toBe(clientId);
+    expect(sealBody).not.toHaveProperty('origin');
     expect(JSON.stringify(await response.text())).not.toContain(token);
   });
   it('surfaces sanitized Luth denial reason when app-session seal fails',async()=>{
@@ -127,14 +139,14 @@ describe('APP_URL-only Luth-backed canonical OAuth BFF',()=>{
     expect(response.status).toBe(200);
     expect(response.headers.get('set-cookie')).toContain('Max-Age=0');
     expect(requests.map(x=>x.url)).toEqual([issuer+'/api/app-session/v1/revoke']);
+    const revokeBody=JSON.parse(String(requests[0].init?.body)) as Record<string,unknown>;
+    expect(revokeBody).toEqual({envelope});
   });
-  it('uses anonymous public-client DCR for a new application without an origin allowlist',async()=>{
+  it('uses anonymous public-client DCR for any application without an origin lookup or allowlist',async()=>{
     const issued='issuer-issued-public-client-for-kone';
     const seen:string[]=[];
     vi.stubGlobal('fetch',vi.fn(async(input:string,init?:RequestInit)=>{
       const url=new URL(String(input));seen.push(url.pathname);
-      if(url.pathname==='/api/app-session/v1/client')
-        return Response.json({error:'APPLICATION_REGISTRATION_REQUIRED'},{status:404});
       if(url.pathname==='/api/auth/oauth2/register'){
         expect(init?.method).toBe('POST');
         const data=JSON.parse(String(init?.body)) as Record<string,unknown>;
@@ -156,7 +168,7 @@ describe('APP_URL-only Luth-backed canonical OAuth BFF',()=>{
     expect(response.status).toBe(303);
     expect(new URL(response.headers.get('location')||'').searchParams.get('client_id')).toBe(issued);
     expect(response.headers.get('set-cookie')).toContain('HttpOnly');
-    expect(seen).toEqual(['/api/app-session/v1/client','/api/auth/oauth2/register']);
+    expect(seen).toEqual(['/api/auth/oauth2/register']);
   });
   it('rejects forged DCR callback bindings and confidential clients',async()=>{
     for(const claim of [
@@ -165,32 +177,45 @@ describe('APP_URL-only Luth-backed canonical OAuth BFF',()=>{
       {client_id:'confidential-client-id',token_endpoint_auth_method:'client_secret_post',
         redirect_uris:[base+'/callback']},
     ]){
-      vi.stubGlobal('fetch',vi.fn(async(input:string)=>{
-        const url=new URL(String(input));
-        if(url.pathname==='/api/app-session/v1/client')
-          return Response.json({error:'APPLICATION_REGISTRATION_REQUIRED'},{status:404});
-        return Response.json(claim,{status:201});
-      }));
+      vi.stubGlobal('fetch',vi.fn(async()=>Response.json(claim,{status:201})));
       await expect(handler('/api/auth/oidc/start').start(
         new Request(base+'/start'))).rejects.toThrow('LUTH_PUBLIC_CLIENT_REGISTRATION_INVALID');
     }
   });
   it('fails closed if the Luth public registration endpoint is unavailable',async()=>{
-    vi.stubGlobal('fetch',vi.fn(async(input:string)=>{
-      const url=new URL(String(input));
-      if(url.pathname==='/api/app-session/v1/client')
-        return Response.json({error:'APPLICATION_REGISTRATION_REQUIRED'},{status:404});
-      return Response.json({error:'temporarily_unavailable'},{status:503});
-    }));
+    vi.stubGlobal('fetch',vi.fn(async()=>Response.json({error:'temporarily_unavailable'},{status:503})));
     await expect(handler('/api/auth/oidc/start').start(
       new Request(base+'/start'))).rejects.toThrow('LUTH_PUBLIC_CLIENT_REGISTRATION_UNAVAILABLE');
   });
-  it('rejects unverified public client metadata despite a plausible client ID',async()=>{
-    vi.stubGlobal('fetch',vi.fn(async()=>Response.json({
-      appId:'srkl',clientId,redirectUri:base+'/callback'})));
-    await expect(handler('/api/auth/oidc/start').start(
-      new Request(base+'/start'))).rejects.toThrow('LUTH_CANONICAL_CLIENT_INVALID');
+  it('delegates Google Drive connect to Luth without sending any app origin',async()=>{
+    const seen:string[]=[];
+    vi.stubGlobal('fetch',vi.fn(async(input:string,init?:RequestInit)=>{
+      const url=new URL(String(input));
+      seen.push(url.pathname);
+      if(url.pathname==='/api/storage/connections/google/connect'){
+        const body=JSON.parse(String(init?.body)) as Record<string,unknown>;
+        expect(body).toEqual({envelope,returnTo:origin+'/workspaces'});
+        return Response.json({success:true,
+          authorizationUrl:issuer+'/api/storage/connections/google/start?state=s1',
+          expiresAt:new Date(Date.now()+600_000).toISOString()});
+      }
+      throw Error('unexpected provider route '+String(input));
+    }));
+    const request=new Request(origin+'/api/auth/storage/invoke',{
+      method:'POST',
+      headers:{'content-type':'application/json',
+        cookie:'__Host-ultrst_oidc_session='+envelope},
+      body:JSON.stringify({operation:'drive.connect',
+        input:{returnTo:origin+'/workspaces'}}),
+    });
+    const bff=createCanonicalApplicationOAuthBff(request,env,'aiko');
+    const result=await bff.createGoogleDriveAuthorizationRequest(request,{
+      returnTo:origin+'/workspaces'});
+    expect(result.authorizationUrl).toBe(
+      issuer+'/api/storage/connections/google/start?state=s1');
+    expect(seen).toEqual(['/api/storage/connections/google/connect']);
   });
+
   it('returns public app discovery without leaking credentials or relying on app DB',async()=>{
     const request=new Request(base+'/discovery');
     const response=(await createCanonicalApplicationOAuthBff(request,env,'aiko').handle(request))!;
@@ -218,11 +243,16 @@ describe('APP_URL-only Luth-backed canonical OAuth BFF',()=>{
     const allCalls:string[]=[];
     let state='';
     let signedClient='';
+    let sealBody='';
     vi.stubGlobal('fetch',vi.fn(async(input:string,init?:RequestInit)=>{
       const url=new URL(String(input));
       allCalls.push(url.pathname);
-      if(url.pathname==='/api/app-session/v1/client'){
-        return Response.json({appId:'aiko',clientId,redirectUri:base+'/callback'});
+      if(url.pathname==='/api/auth/oauth2/register'){
+        return Response.json({
+          client_id:clientId,token_endpoint_auth_method:'none',
+          redirect_uris:[base+'/callback'],
+          grant_types:['authorization_code','refresh_token'],
+        },{status:201});
       }
       if(url.pathname==='/api/auth/oauth2/authorize'){
         expect(init?.redirect).toBe('manual');
@@ -248,8 +278,10 @@ describe('APP_URL-only Luth-backed canonical OAuth BFF',()=>{
       }
       if(url.pathname==='/api/auth/oauth2/token')
         return Response.json({access_token:token,refresh_token:refresh});
-      if(url.pathname==='/api/app-session/v1/seal')
+      if(url.pathname==='/api/app-session/v1/seal'){
+        sealBody=String(init?.body);
         return Response.json({envelope});
+      }
       throw Error('unexpected issuer call: '+url.pathname);
     }));
     const request=new Request(base+'/email/sign-in',{
@@ -263,10 +295,11 @@ describe('APP_URL-only Luth-backed canonical OAuth BFF',()=>{
     expect(response.headers.getSetCookie().some(cookie=>
       cookie.startsWith('__Host-ultrst_oidc_session='+envelope))).toBe(true);
     expect(allCalls).toEqual([
-      '/api/app-session/v1/client','/api/auth/oauth2/authorize',
+      '/api/auth/oauth2/register','/api/auth/oauth2/authorize',
       '/api/auth/sign-in/email','/api/auth/oauth2/token',
       '/api/app-session/v1/seal',
     ]);
+    expect(JSON.parse(sealBody)).not.toHaveProperty('origin');
   });
 
 });
