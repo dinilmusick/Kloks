@@ -6,6 +6,13 @@ the official Luth Better Auth OAuth 2.1 / OpenID Connect provider.
 - No approved deployment origins or application lookup lists.
 - Any web or native client can register at Luth's public RFC 7591 endpoint
   `/api/auth/oauth2/register` without administrator enrollment.
+- Nothing origin-keyed is ever sent to or stored at Luth: the app-session
+  `seal` payload carries only `clientId` (+ optional `refreshToken`), and
+  `inspect`, `revoke` and the Google Drive `connect` payloads carry only the
+  session envelope (and `returnTo`). Luth binds app sessions to
+  `clientId` + user + session, never to a deployment origin. Desktop apps
+  without public URLs use loopback redirects (RFC 8252); the app-side
+  `APP_URL` binding remains a local authority check only.
 - Kloks' application BFF self-registers an OAuth public client, stores only its
   issued client ID and a protected local encryption key in
   `kloks_oidc_registrations`, then uses authorization-code + S256 PKCE.

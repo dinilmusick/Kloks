@@ -43,17 +43,11 @@ export function createPortableApplicationOAuthBff(
 ){
   const config=portableAuthConfiguration(request,env,appId,skipoConfig);
   async function registerClient():Promise<string> {
-    // Only the canonical owner-verified app/client mapping may claim appId.
-    // Public dynamic client names are never proof of application identity.
-    const endpoint=new URL('/api/app-session/v1/client',config.issuerOrigin);
-    endpoint.searchParams.set('appId',config.appId);
-    endpoint.searchParams.set('origin',config.appOrigin);
-    const response=await providerResponse(endpoint.href,{method:'GET'});
-    if(response.status===404){
-      // New applications must not need a preapproved hostname or administrator
-      // registration row. The issuer's official anonymous Dynamic Client
-      // Registration issues a public client bound to this exact callback.
-      // An untrusted client_name is display-only, never an identity claim.
+    // No deployed origin, appId lookup or administrator enrollment row exists
+    // at Luth. The issuer's official anonymous Dynamic Client Registration
+    // issues a public client bound to this exact callback, from any origin —
+    // including desktop apps with loopback or no public URLs. An untrusted
+    // client_name is display-only, never an identity claim.
       const registration=await providerResponse(config.issuer+'/oauth2/register',{
         method:'POST',
         headers:{'content-type':'application/json','accept':'application/json'},
@@ -81,15 +75,6 @@ export function createPortableApplicationOAuthBff(
         throw new Error('LUTH_PUBLIC_CLIENT_REGISTRATION_INVALID');
       return created.client_id;
     }
-    if(!response.ok)throw new Error('LUTH_CANONICAL_REGISTRATION_UNAVAILABLE');
-    const data=await response.json() as Record<string,unknown>;
-    if(data.appId!==config.appId ||
-       data.redirectUri!==config.redirectUri ||
-       typeof data.clientId!=='string' ||
-       data.clientId.length<5 || data.clientId.length>256)
-      throw new Error('LUTH_CANONICAL_CLIENT_INVALID');
-    return data.clientId;
-  }
   async function start(current:Request):Promise<Response> {
     if(current.method!=='GET')return json({error:'METHOD_NOT_ALLOWED'},405);
     const url=new URL(current.url);
@@ -249,7 +234,7 @@ export function createPortableApplicationOAuthBff(
     const sealed=await providerResponse(config.issuerOrigin+'/api/app-session/v1/seal',{
       method:'POST',headers:{'content-type':'application/json',
         authorization:'Bearer '+tokens.access_token},
-      body:JSON.stringify({origin:config.appOrigin,clientId:flow.clientId,
+      body:JSON.stringify({clientId:flow.clientId,
         ...(typeof tokens.refresh_token==='string'
           ?{refreshToken:tokens.refresh_token}:{})}),
     });
@@ -277,7 +262,7 @@ export function createPortableApplicationOAuthBff(
     if(!envelope)return {session:null};
     const response=await providerResponse(config.issuerOrigin+'/api/app-session/v1/inspect',{
       method:'POST',headers:{'content-type':'application/json'},
-      body:JSON.stringify({origin:config.appOrigin,envelope}),
+      body:JSON.stringify({envelope}),
     });
     if(response.status===401)return {session:null};
     if(!response.ok)throw new Error('LUTH_APP_SESSION_UNAVAILABLE');
@@ -314,7 +299,7 @@ export function createPortableApplicationOAuthBff(
     if(envelope){
       const revoked=await providerResponse(config.issuerOrigin+'/api/app-session/v1/revoke',{
         method:'POST',headers:{'content-type':'application/json'},
-        body:JSON.stringify({origin:config.appOrigin,envelope}),
+        body:JSON.stringify({envelope}),
       }).catch(()=>null);
       if(!revoked?.ok)return json({error:'APP_SESSION_REVOCATION_UNVERIFIED'},503);
     }
@@ -345,7 +330,7 @@ export function createPortableApplicationOAuthBff(
       response=await providerResponse(config.issuerOrigin+'/api/storage/connections/google/connect',{
         method:'POST',
         headers:{'content-type':'application/json'},
-        body:JSON.stringify({origin:config.appOrigin,envelope,returnTo:returnUrl.toString()}),
+        body:JSON.stringify({envelope,returnTo:returnUrl.toString()}),
       });
     }else if(/^Bearer\s+[\w.~+\/-]{24,2048}$/i.test(authorization)){
       response=await providerResponse(config.issuerOrigin+'/api/storage/connections/google/connect',{
