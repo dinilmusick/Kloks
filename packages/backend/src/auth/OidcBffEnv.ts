@@ -1,7 +1,8 @@
 import { neon } from '@neondatabase/serverless';
-import { DEFAULT_LUTH_URL } from '@dinilmusick/gutts/auth';
 import { createOAuthBff } from './OidcBff.js';
 import { createPortableApplicationOAuthBff } from './PortableBff.js';
+import { fetchLuthWithFailover, isFailoverLuthResponse, resolveLuthOrigins } from './luthFailover.js';
+import { requestOrigin } from './PortableBffHttp.js';
 
 /**
  * App-local OAuth client registration cache. This is NOT a trusted origins
@@ -18,6 +19,8 @@ export interface CanonicalApplicationAuthEnvironment {
 }
 type Registration = { client_id: string; encryption_secret: string };
 
+const secondaryClientCacheByTransport = new WeakMap<typeof fetch, Map<string, string>>();
+
 /** Neon 0.10 supports a conventional call; Neon 1.x requires .query().
  * Keep one parameterized SQL path across both supported dependency versions.
  */
@@ -32,17 +35,8 @@ function secret(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
   return Array.from(bytes, x => x.toString(16).padStart(2, '0')).join('');
 }
-function redirectOf(request: Request, env: CanonicalApplicationAuthEnvironment): string {
-  const raw = String(env.APP_URL || '').trim();
-  if (!raw) throw new Error('APP_URL_UNAVAILABLE');
-  const app = new URL(raw);
-  if ((app.protocol !== 'https:' && !(app.protocol === 'http:' &&
-      ['localhost', '127.0.0.1', '[::1]'].includes(app.hostname))) ||
-      app.origin !== raw.replace(/\/$/, '') ||
-      new URL(request.url).origin !== app.origin) {
-    throw new Error('APPLICATION_ORIGIN_MISMATCH');
-  }
-  return app.origin + '/api/auth/oidc/callback';
+function redirectOf(request: Request): string {
+  return requestOrigin(request) + '/api/auth/oidc/callback';
 }
 function connections(env: CanonicalApplicationAuthEnvironment): string[] {
   const values = [env.SYSTEM_DATABASE_URL, env.SYSTEM_DATABASE_URL_1,
@@ -50,9 +44,12 @@ function connections(env: CanonicalApplicationAuthEnvironment): string[] {
   return [...new Set(values.filter((value): value is string =>
     typeof value === 'string' && !!value.trim()).map(value => value.trim()))];
 }
-async function selfRegister(appId: string, redirectUri: string): Promise<string> {
-  const issuer = DEFAULT_LUTH_URL.replace(/\/$/, '');
-  const response = await fetch(issuer + '/api/auth/oauth2/register', {
+async function selfRegister(
+  appId: string,
+  redirectUri: string,
+  luthOrigins: readonly string[],
+): Promise<{ clientId: string; issuerOrigin: string }> {
+  const result = await fetchLuthWithFailover('/api/auth/oauth2/register', {
     // Cloudflare Workers (and some other runtimes) reject redirect: 'error'.
     // Manual redirects remain fail-closed: non-2xx responses are rejected below.
     method: 'POST', credentials: 'omit', redirect: 'manual', cache: 'no-store',
@@ -66,18 +63,24 @@ async function selfRegister(appId: string, redirectUri: string): Promise<string>
       grant_types: ['authorization_code', 'refresh_token'],
       scope: 'openid profile email offline_access',
     }),
-  });
-  if (!response.ok) throw new Error('LUTH_PUBLIC_OAUTH_REGISTRATION_DENIED');
-  const value = await response.json() as Record<string, unknown>;
+  }, { luthUrls: luthOrigins });
+  if (!result.response.ok) {
+    throw Object.assign(new Error('LUTH_PUBLIC_OAUTH_REGISTRATION_DENIED'), {
+      failoverRetryable: isFailoverLuthResponse(result.response),
+    });
+  }
+  const value = await result.response.json() as Record<string, unknown>;
   if (typeof value.client_id !== 'string' || !value.client_id ||
       !Array.isArray(value.redirect_uris) ||
       value.redirect_uris.length !== 1 ||
       value.redirect_uris[0] !== redirectUri ||
       value.token_endpoint_auth_method !== 'none' ||
       value.client_secret != null) {
-    throw new Error('LUTH_PUBLIC_OAUTH_REGISTRATION_INVALID');
+    throw Object.assign(new Error('LUTH_PUBLIC_OAUTH_REGISTRATION_INVALID'), {
+      failoverRetryable: false,
+    });
   }
-  return value.client_id;
+  return { clientId: value.client_id, issuerOrigin: result.origin };
 }
 
 /**
@@ -93,16 +96,17 @@ export function createCanonicalApplicationOAuthBff(
   if (!/^[a-z0-9][a-z0-9_-]{0,119}$/.test(applicationId)) {
     throw new Error('INVALID_APP_ID');
   }
-  const redirectUri = redirectOf(request, env);
+  const redirectUri = redirectOf(request);
   const databaseUrls = connections(env);
   if (!databaseUrls.length) {
-    // Ordinary cloud Skipo apps use only APP_URL: the Luth server owns
-    // durable OAuth token validity and encrypted opaque session authority.
+    // Portable cloud and local apps use request-derived origins and Luth
+    // sealed app sessions without requiring APP_URL or a local auth DB.
     return createPortableApplicationOAuthBff(request, env, applicationId, skipoConfig);
   }
+  const luthOrigins = resolveLuthOrigins(skipoConfig);
 
   async function resolve(current: Request) {
-    if (redirectOf(current, env) !== redirectUri) {
+    if (redirectOf(current) !== redirectUri) {
       throw new Error('APPLICATION_ORIGIN_MISMATCH');
     }
     let lastError: unknown;
@@ -110,6 +114,7 @@ export function createCanonicalApplicationOAuthBff(
       let phase = 'read_registration';
       try {
         const sql = neon(url);
+        let registeredIssuerOrigin = luthOrigins[0]!;
         let rows = [...await runSql(sql,
           'SELECT client_id,encryption_secret FROM public.kloks_oidc_registrations ' +
           'WHERE app_id=$1 AND redirect_uri=$2 LIMIT 2',
@@ -119,13 +124,14 @@ export function createCanonicalApplicationOAuthBff(
           // Registration is open. Never query a trusted-origin or approved-app
           // list, and never require an operator to provision a client secret.
           phase = 'public_registration';
-          const clientId = await selfRegister(applicationId, redirectUri);
+          const registered = await selfRegister(applicationId, redirectUri, luthOrigins);
+          registeredIssuerOrigin = registered.issuerOrigin;
           phase = 'persist_registration';
           await runSql(sql,
             'INSERT INTO public.kloks_oidc_registrations ' +
             '(app_id,redirect_uri,client_id,encryption_secret) VALUES ($1,$2,$3,$4) ' +
             'ON CONFLICT (app_id,redirect_uri) DO NOTHING',
-            [applicationId, redirectUri, clientId, secret()],
+            [applicationId, redirectUri, registered.clientId, secret()],
           );
           phase = 'reload_registration';
           rows = [...await runSql(sql,
@@ -139,16 +145,34 @@ export function createCanonicalApplicationOAuthBff(
             rows[0].encryption_secret.length < 32) {
           throw new Error('OAUTH_CLIENT_REGISTRATION_INVALID');
         }
+        const primaryClientId = rows[0].client_id;
+        const primaryIssuer = registeredIssuerOrigin + '/api/auth';
         phase = 'create_bff';
         return createOAuthBff({
           appId: applicationId,
-          issuer: DEFAULT_LUTH_URL.replace(/\/$/, '') + '/api/auth',
-          clientId: rows[0].client_id,
+          issuer: primaryIssuer,
+          issuers: luthOrigins.map(origin => origin + '/api/auth'),
+          clientId: primaryClientId,
+          clientIdForIssuer: async targetIssuer => {
+            if (targetIssuer === primaryIssuer) return primaryClientId;
+            const targetOrigin = new URL(targetIssuer).origin;
+            const key = `${applicationId}\0${redirectUri}\0${targetOrigin}`;
+            let cache = secondaryClientCacheByTransport.get(fetch);
+            const cached = cache?.get(key);
+            if (cached) return cached;
+            const registered = await selfRegister(applicationId, redirectUri, [targetOrigin]);
+            if (!cache) {
+              cache = new Map();
+              secondaryClientCacheByTransport.set(fetch, cache);
+            }
+            cache.set(key, registered.clientId);
+            return registered.clientId;
+          },
           redirectUri,
           encryptionSecret: rows[0].encryption_secret,
           database: {
             async query(statement, values) {
-              const result = await runSql(sql,statement, [...values]);
+              const result = await runSql(sql, statement, [...values]);
               return { rows: [...result] };
             },
           },

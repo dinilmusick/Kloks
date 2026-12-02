@@ -62,4 +62,34 @@ describe('MCP audience-bound Luth OAuth verification', () => {
     expect(await verifyLuthMcpAccessToken(token({}), resource,
       (async () => new Response('revoked',{status:401})) as typeof fetch)).toBeNull();
   });
+
+  it('fails over across skipoConfig.authentication.luthUrls on 503/network while never failing over on 401', async () => {
+    const luthA = 'https://luth-a.example.test';
+    const luthB = 'https://luth-b.example.test';
+    const seenFailover: string[] = [];
+    const failoverTransport = vi.fn(async (input: RequestInfo | URL) => {
+      const origin = new URL(String(input)).origin;
+      seenFailover.push(origin);
+      if (origin === luthA) return new Response('unavailable', { status: 503 });
+      return Response.json({ sub: 'alice', email: 'alice@example.test', name: 'Alice' });
+    }) as unknown as typeof fetch;
+
+    const user = await verifyLuthOAuthAccessToken('Bearer valid_access_token_123456', {
+      transport: failoverTransport,
+      skipoConfig: { authentication: { luthUrls: [luthA, luthB] } },
+    });
+    expect(user).toEqual({ id: 'alice', email: 'alice@example.test', name: 'Alice' });
+    expect(seenFailover).toEqual([luthA, luthB]);
+
+    const seen401: string[] = [];
+    const rejectTransport = vi.fn(async (input: RequestInfo | URL) => {
+      seen401.push(new URL(String(input)).origin);
+      return new Response('unauthorized', { status: 401 });
+    }) as unknown as typeof fetch;
+    expect(await verifyLuthOAuthAccessToken('Bearer valid_access_token_123456', {
+      transport: rejectTransport,
+      luthUrls: [luthA, luthB],
+    })).toBeNull();
+    expect(seen401).toEqual([luthA]);
+  });
 });

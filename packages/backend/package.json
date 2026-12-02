@@ -235,7 +235,7 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
-    "@dinilmusick/gutts": "2.2.5",
+    "@dinilmusick/gutts": "2.2.6",
     "@kloks/functions": "workspace:*",
     "@kloks/state-graph": "workspace:*",
     "@webcontainer/api": "^1.6.4",
