@@ -333,4 +333,96 @@ describe('Kloks canonical Better Auth application OAuth BFF', () => {
     }
   });
 
+  it('fails over email/sign-in and session verification across configured issuers while preserving flow affinity', async () => {
+    const luthA = 'https://luth-a.example.test/api/auth';
+    const luthB = 'https://luth-b.example.test/api/auth';
+    let login: { stateHash: string; verifier: string; returnTo: string; consumed: boolean } | null = null;
+    let browserSession: any = null;
+    const database: OAuthBffDatabase = {
+      query: vi.fn(async (sql, values) => {
+        if (sql.startsWith('INSERT INTO public.kloks_oidc_flows')) {
+          login = { stateHash: String(values[0]), verifier: String(values[2]), returnTo: String(values[4]), consumed: false };
+          return { rows: [] };
+        }
+        if (sql.startsWith('UPDATE public.kloks_oidc_flows')) {
+          if (!login || login.consumed || login.stateHash !== values[0]) return { rows: [] };
+          login.consumed = true;
+          return { rows: [{ verifier_encrypted: login.verifier, return_to: login.returnTo }] };
+        }
+        if (sql.startsWith('INSERT INTO public.kloks_oidc_sessions')) {
+          browserSession = {
+            session_id: values[1], principal_id: values[3], email: values[4],
+            display_name: values[5], access_encrypted: values[6], refresh_encrypted: values[7],
+            access_expires_at: values[8], expires_at: values[9], revision: 0, revoked: false, session_hash: values[0],
+          };
+          return { rows: [] };
+        }
+        if (sql.startsWith('SELECT session_id,principal_id,email')) {
+          if (!browserSession || browserSession.revoked || browserSession.session_hash !== values[0]) return { rows: [] };
+          return { rows: [browserSession] };
+        }
+        throw new Error('Unexpected SQL: ' + sql);
+      }),
+    };
+    const seen: string[] = [];
+    const transport = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const u = new URL(String(input));
+      seen.push(u.origin + u.pathname);
+      if (u.pathname === '/api/auth/oauth2/authorize') {
+        if (u.origin === 'https://luth-a.example.test') return Response.json({ error: 'down' }, { status: 503 });
+        const signed = new URLSearchParams(u.search);
+        for (const key of [...new Set([...signed.keys()])]) signed.append('ba_param', key);
+        signed.set('sig', 'signed');
+        return new Response(null, { status: 302, headers: { location: u.origin + '/?' + signed.toString() } });
+      }
+      if (u.pathname === '/api/auth/sign-in/email') {
+        expect(u.origin).toBe('https://luth-b.example.test');
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        const signed = new URLSearchParams(String(body.oauth_query || ''));
+        expect(signed.get('client_id')).toBe('client-b');
+        return Response.json({
+          url: redirectUri + '?code=valid-code-1234567890&state=' + encodeURIComponent(signed.get('state') || '') +
+            '&iss=' + encodeURIComponent(luthB),
+        });
+      }
+      if (u.pathname === '/api/auth/oauth2/token') {
+        expect(u.origin).toBe('https://luth-b.example.test');
+        return Response.json({ access_token: 'access-token-opaque-123456', expires_in: 3600 });
+      }
+      if (u.pathname === '/api/auth/oauth2/userinfo') {
+        return Response.json({ sub: 'u1', email: 'u1@example.test', name: 'U1' });
+      }
+      throw new Error('Unexpected URL: ' + u.href);
+    }) as unknown as typeof fetch;
+
+    const bff = createOAuthBff({
+      issuer: luthA,
+      issuers: [luthA, luthB],
+      clientId: 'client-a',
+      clientIdForIssuer: async target => target === luthB ? 'client-b' : 'client-a',
+      appId: 'srkl',
+      redirectUri,
+      encryptionSecret: 'this-is-a-server-only-32-byte-oidc-encryption-secret',
+      database,
+      fetcher: transport,
+    });
+    const res = await bff.handle(new Request(appOrigin + '/api/auth/oidc/email/sign-in', {
+      method: 'POST',
+      headers: { origin: appOrigin, 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'u1@example.test', password: 'secret' }),
+    }));
+    expect(res?.status).toBe(200);
+    const cookies = res!.headers.getSetCookie();
+    const sessionPair = cookies.find(c => c.startsWith('__Host-ultrst_oidc_session='))!.split(';')[0]!;
+    const issuerPair = cookies.find(c => c.startsWith('__Host-ultrst_oidc_issuer='))!.split(';')[0]!;
+    expect(issuerPair).toBeTruthy();
+
+    seen.length = 0;
+    const sessRes = await bff.handle(new Request(appOrigin + '/api/auth/oidc/session', {
+      headers: { cookie: sessionPair + '; ' + issuerPair },
+    }));
+    expect(sessRes?.status).toBe(200);
+    expect(seen).toEqual(['https://luth-b.example.test/api/auth/oauth2/userinfo']);
+  });
+
 });

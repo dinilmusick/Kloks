@@ -117,11 +117,60 @@ describe('open OAuth BFF registration without a trusted-origin catalogue', () =>
     } finally { log.mockRestore(); }
   });
 
-  it('rejects spoofed request hosts before any database or provider request', () => {
+  it('derives redirect URI dynamically without APP_URL while failing closed on non-HTTPS or origin switching', async () => {
+    query.mockResolvedValue([registration]);
+    const previewReq = new Request('https://preview-123.pages.dev/api/auth/oidc/session');
+    const previewRes = await createCanonicalApplicationOAuthBff(
+      previewReq,
+      { APP_URL: 'https://srkl.example.test', SYSTEM_DATABASE_URL_1: 'postgres://canonical-db' },
+      'srkl',
+    ).handle(previewReq);
+    expect(previewRes?.status).toBe(401);
+    expect(query).toHaveBeenCalledWith(
+      expect.stringContaining('WHERE app_id=$1 AND redirect_uri=$2'),
+      ['srkl', 'https://preview-123.pages.dev/api/auth/oidc/callback'],
+    );
+
     expect(() => createCanonicalApplicationOAuthBff(
-      new Request('https://foreign.example.test/api/auth/oidc/session'), env, 'srkl',
-    )).toThrow('APPLICATION_ORIGIN_MISMATCH');
-    expect(query).not.toHaveBeenCalled();
+      new Request('http://foreign.example.test/api/auth/oidc/session'), env, 'srkl',
+    )).toThrow('INVALID_APPLICATION_ORIGIN');
+
+    const pinnedBff = createCanonicalApplicationOAuthBff(request, { SYSTEM_DATABASE_URL_1: 'postgres://canonical-db' }, 'srkl');
+    await expect(pinnedBff.handle(new Request('https://foreign.example.test/api/auth/oidc/session')))
+      .rejects.toThrow('APPLICATION_ORIGIN_MISMATCH');
+  });
+
+  it('fails over DCR registration across luthUrls on 503 when SYSTEM_DATABASE_URL is configured', async () => {
+    const luthA = 'https://luth-a.example.test';
+    const luthB = 'https://luth-b.example.test';
+    let saved: typeof registration | null = null;
+    query.mockImplementation(async (sql: string, params: unknown[]) => {
+      if (sql.startsWith('SELECT client_id,encryption_secret')) return saved ? [saved] : [];
+      if (sql.startsWith('INSERT INTO public.kloks_oidc_registrations')) {
+        saved = { client_id: String(params[2]), encryption_secret: String(params[3]) };
+        return [];
+      }
+      throw new Error('unexpected SQL ' + sql);
+    });
+    const seen: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const origin = new URL(String(input)).origin;
+      seen.push(origin);
+      if (origin === luthA) return Response.json({ error: 'unavailable' }, { status: 503 });
+      return Response.json({
+        client_id: registration.client_id,
+        redirect_uris: [callback],
+        token_endpoint_auth_method: 'none',
+      }, { status: 201 });
+    }));
+    const res = await createCanonicalApplicationOAuthBff(
+      request,
+      { SYSTEM_DATABASE_URL_1: 'postgres://canonical-db' },
+      'srkl',
+      { authentication: { luthUrls: [luthA, luthB] } },
+    ).handle(request);
+    expect(res?.status).toBe(401);
+    expect(seen).toEqual([luthA, luthB]);
   });
 
   it('fails closed when canonical registration database is not migrated', async () => {

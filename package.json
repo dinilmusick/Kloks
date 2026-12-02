@@ -1,6 +1,6 @@
 {
   "name": "@ultrst-armada/kloks",
-  "version": "3.0.35",
+  "version": "3.0.36",
   "private": false,
   "publishConfig": {
     "access": "public",
@@ -371,7 +371,7 @@
     "verify:package-exports": "node scripts/verify-package-exports.mjs"
   },
   "dependencies": {
-    "@dinilmusick/gutts": "2.2.5",
+    "@dinilmusick/gutts": "2.2.6",
     "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
     "@webcontainer/api": "^1.6.4",
     "quickjs-emscripten-core": "0.32.0",

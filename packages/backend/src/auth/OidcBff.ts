@@ -1,3 +1,6 @@
+import { fetchLuthWithFailover, isFailoverLuthResponse, orderLuthOrigins } from './luthFailover.js';
+import { decodeIssuerCookie, encodeIssuerCookie } from './PortableBffHttp.js';
+
 /**
  * Canonical application-side OAuth 2.1 backend-for-frontend (BFF).
  *
@@ -13,8 +16,12 @@ export interface OAuthBffDatabase {
 export interface OAuthBffConfig {
   /** Luth's exact Better Auth issuer, including /api/auth. */
   issuer: string;
+  /** Optional ordered candidate Luth issuers (each ending in /api/auth) for failover. */
+  issuers?: readonly string[];
   /** Luth-issued OAuth client registered dynamically, never preapproved by origin. */
   clientId: string;
+  /** Optional client ID resolver for non-primary failover issuers. */
+  clientIdForIssuer?: (issuer: string) => Promise<string>;
   /** Optional: public PKCE clients do not have a secret. */
   clientSecret?: string;
   appId: string;
@@ -87,17 +94,30 @@ function exactCookie(request: Request, name: string): string | null {
   const token = found[0]!.slice(name.length + 1);
   return /^[A-Za-z0-9_-]{43}$/.test(token) ? token : null;
 }
+function rawCookie(request: Request, name: string): string | null {
+  const found = (request.headers.get('cookie') ?? '').split(';').map(x => x.trim())
+    .filter(x => x.startsWith(name + '='));
+  if (found.length !== 1) return null;
+  return found[0]!.slice(name.length + 1) || null;
+}
 function sameValue(left: string, right: string): boolean {
   if (left.length !== right.length) return false;
   let diff = 0;
   for (let i = 0; i < left.length; i++) diff |= left.charCodeAt(i) ^ right.charCodeAt(i);
   return diff === 0;
 }
+function validateIssuerUrl(candidate: string): string {
+  const issuer = new URL(candidate);
+  if (issuer.protocol !== 'https:' || issuer.pathname !== '/api/auth' || issuer.search || issuer.hash ||
+      issuer.username || issuer.password) {
+    throw new Error('INVALID_VERIFIED_OAUTH_BFF_CONFIGURATION');
+  }
+  return issuer.origin + '/api/auth';
+}
 function configOrigin(config: OAuthBffConfig): URL {
   const url = new URL(config.redirectUri);
-  const issuer = new URL(config.issuer);
-  if (issuer.protocol !== 'https:' || issuer.pathname !== '/api/auth' || issuer.search || issuer.hash ||
-      !config.clientId || !config.appId ||
+  validateIssuerUrl(config.issuer);
+  if (!config.clientId || !config.appId ||
       url.username || url.password || url.search || url.hash ||
       (url.protocol !== 'https:' && !(url.protocol === 'http:' &&
        ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)))) {
@@ -105,15 +125,30 @@ function configOrigin(config: OAuthBffConfig): URL {
   }
   return url;
 }
-function cookieName(config: OAuthBffConfig, kind: 'flow' | 'session'): string {
+function resolveConfiguredIssuers(config: OAuthBffConfig): string[] {
+  const primary = validateIssuerUrl(config.issuer);
+  const candidates = config.issuers?.length ? config.issuers : [primary];
+  const seen = new Set<string>();
+  const ordered: string[] = [];
+  for (const item of candidates) {
+    const normalized = validateIssuerUrl(item);
+    if (!seen.has(normalized)) {
+      seen.add(normalized);
+      ordered.push(normalized);
+    }
+  }
+  if (!seen.has(primary)) ordered.unshift(primary);
+  return ordered;
+}
+function cookieName(config: OAuthBffConfig, kind: 'flow' | 'session' | 'issuer'): string {
   const secure = configOrigin(config).protocol === 'https:';
   return (secure ? '__Host-' : '') + 'ultrst_oidc_' + kind;
 }
-function cookie(config: OAuthBffConfig, kind: 'flow' | 'session', value: string, age: number): string {
+function cookie(config: OAuthBffConfig, kind: 'flow' | 'session' | 'issuer', value: string, age: number): string {
   return cookieName(config, kind) + '=' + value + '; Path=/; HttpOnly; SameSite=Lax' +
     (configOrigin(config).protocol === 'https:' ? '; Secure' : '') + '; Max-Age=' + age;
 }
-function clearCookie(config: OAuthBffConfig, kind: 'flow' | 'session'): string {
+function clearCookie(config: OAuthBffConfig, kind: 'flow' | 'session' | 'issuer'): string {
   return cookie(config, kind, '', 0);
 }
 function localReturnTo(value: string | null, config: OAuthBffConfig): string {
@@ -129,16 +164,18 @@ function localReturnTo(value: string | null, config: OAuthBffConfig): string {
 function reply(body: unknown, status: number): Response {
   return Response.json(body, { status, headers: { 'cache-control': 'no-store' } });
 }
-function clientCredentials(config: OAuthBffConfig): URLSearchParams {
+function clientCredentials(clientId: string, config: OAuthBffConfig): URLSearchParams {
   // Public clients authenticate with client_id + S256 PKCE, not a shared secret.
-  const fields = new URLSearchParams({ client_id: config.clientId });
+  const fields = new URLSearchParams({ client_id: clientId });
   if (config.clientSecret) fields.set('client_secret', config.clientSecret);
   return fields;
 }
-async function exchange(config: OAuthBffConfig, body: URLSearchParams): Promise<{
-  access_token: string; refresh_token?: string; expires_in: number;
-}> {
-  const response = await (config.fetcher || fetch)(config.issuer + '/oauth2/token', {
+async function exchange(
+  config: OAuthBffConfig,
+  issuer: string,
+  body: URLSearchParams,
+): Promise<{ access_token: string; refresh_token?: string; expires_in: number }> {
+  const response = await (config.fetcher || fetch)(issuer + '/oauth2/token', {
     method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body, cache: 'no-store', redirect: 'manual',
   });
@@ -149,34 +186,82 @@ async function exchange(config: OAuthBffConfig, body: URLSearchParams): Promise<
       data.expires_in <= 0 || data.expires_in > 86400) {
     throw new Error('LUTH_OAUTH_INVALID_TOKEN_RESPONSE');
   }
-  return { access_token: data.access_token, expires_in: data.expires_in,
-    ...(typeof data.refresh_token === 'string' ? { refresh_token: data.refresh_token } : {}) };
+  return {
+    access_token: data.access_token,
+    expires_in: data.expires_in,
+    ...(typeof data.refresh_token === 'string' ? { refresh_token: data.refresh_token } : {}),
+  };
 }
-async function userInfo(config: OAuthBffConfig, token: string): Promise<OAuthBffUser | null> {
-  const response = await (config.fetcher || fetch)(config.issuer + '/oauth2/userinfo', {
-    headers: { authorization: 'Bearer ' + token }, cache: 'no-store', redirect: 'manual',
+async function userInfo(
+  config: OAuthBffConfig,
+  issuerOrigins: readonly string[],
+  preferredOrigin: string | null,
+  token: string,
+): Promise<{ user: OAuthBffUser; issuerOrigin: string } | null> {
+  const result = await fetchLuthWithFailover('/api/auth/oauth2/userinfo', {
+    headers: { authorization: 'Bearer ' + token },
+    cache: 'no-store',
+    redirect: 'manual',
+  }, {
+    luthUrls: issuerOrigins,
+    preferredOrigin,
+    transport: config.fetcher,
   });
-  if (response.status === 401 || response.status === 403) return null;
-  if (!response.ok) throw new Error('LUTH_OAUTH_USERINFO_UNAVAILABLE');
-  const data = await response.json() as Record<string, unknown>;
+  if (result.response.status === 401 || result.response.status === 403) return null;
+  if (!result.response.ok) throw new Error('LUTH_OAUTH_USERINFO_UNAVAILABLE');
+  const data = await result.response.json() as Record<string, unknown>;
   if (typeof data.sub !== 'string' || !data.sub ||
-      typeof data.email !== 'string' || !data.email) throw new Error('LUTH_OAUTH_INVALID_PRINCIPAL');
-  return { id: data.sub, email: data.email,
-    name: typeof data.name === 'string' && data.name ? data.name : data.email,
-    ...(typeof data.picture === 'string' ? { image: data.picture } : {}) };
+      typeof data.email !== 'string' || !data.email) {
+    throw new Error('LUTH_OAUTH_INVALID_PRINCIPAL');
+  }
+  return {
+    user: {
+      id: data.sub,
+      email: data.email,
+      name: typeof data.name === 'string' && data.name ? data.name : data.email,
+      ...(typeof data.picture === 'string' ? { image: data.picture } : {}),
+    },
+    issuerOrigin: result.origin,
+  };
 }
 
 /** The storage contract is in db/migrations/006_kloks_oidc_bff.sql. */
 export function createOAuthBff(config: OAuthBffConfig) {
   configOrigin(config);
+  const issuers = resolveConfiguredIssuers(config);
+  const issuerOrigins = issuers.map(item => new URL(item).origin);
+  const primaryIssuer = issuers[0]!;
   const now = config.now || Date.now;
   const db = config.database;
 
-  async function start(request: Request): Promise<Response> {
-    if (request.method !== 'GET') return reply({ error: 'METHOD_NOT_ALLOWED' }, 405);
+  async function resolveClientId(targetIssuer: string): Promise<string> {
+    if (targetIssuer === config.issuer || !config.clientIdForIssuer) return config.clientId;
+    return config.clientIdForIssuer(targetIssuer);
+  }
+  function sealFlowPayload(verifier: string, issuer: string): Promise<string> {
+    return seal(issuer === config.issuer ? verifier : JSON.stringify({ v: verifier, i: issuer }), config);
+  }
+  async function unsealFlowPayload(rawEncrypted: string): Promise<{ verifier: string; issuer: string }> {
+    const raw = await unseal(rawEncrypted, config);
+    if (raw.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(raw) as { v?: unknown; i?: unknown };
+        if (typeof parsed.v === 'string' && typeof parsed.i === 'string' && issuers.includes(parsed.i)) {
+          return { verifier: parsed.v, issuer: parsed.i };
+        }
+      } catch {
+        throw new Error('INVALID_CIPHERTEXT');
+      }
+    }
+    return { verifier: raw, issuer: config.issuer };
+  }
+
+  async function beginFlowForIssuer(
+    request: Request,
+    targetIssuer: string,
+    targetClientId: string,
+  ): Promise<Response> {
     const url = new URL(request.url);
-    // The requested identity method travels as a signed authorization query.
-    // A provider choice is a login-screen hint, never an authorization grant.
     const methods = url.searchParams.getAll('method');
     if (methods.length > 1 || (methods[0] && !['google', 'email'].includes(methods[0]))) {
       return reply({ error: 'INVALID_LOGIN_METHOD' }, 400);
@@ -187,12 +272,12 @@ export function createOAuthBff(config: OAuthBffConfig) {
     await db.query(
       'INSERT INTO public.kloks_oidc_flows (state_hash,app_id,verifier_encrypted,redirect_uri,return_to,expires_at) ' +
       'VALUES ($1,$2,$3,$4,$5,$6)',
-      [await sha256(state), config.appId, await seal(verifier, config), config.redirectUri,
+      [await sha256(state), config.appId, await sealFlowPayload(verifier, targetIssuer), config.redirectUri,
         localReturnTo(url.searchParams.get('next'), config), new Date(now() + FLOW_MS).toISOString()],
     );
-    const target = new URL(config.issuer + '/oauth2/authorize');
+    const target = new URL(targetIssuer + '/oauth2/authorize');
     for (const [key, value] of Object.entries({
-      response_type: 'code', client_id: config.clientId,
+      response_type: 'code', client_id: targetClientId,
       // Standard OIDC reauthentication: an app's explicit Sign in action
       // must not silently reuse a different existing Luth identity.
       prompt: 'login',
@@ -208,6 +293,10 @@ export function createOAuthBff(config: OAuthBffConfig) {
     } });
   }
 
+  async function start(request: Request): Promise<Response> {
+    if (request.method !== 'GET') return reply({ error: 'METHOD_NOT_ALLOWED' }, 405);
+    return beginFlowForIssuer(request, primaryIssuer, await resolveClientId(primaryIssuer));
+  }
 
   /**
    * Same-origin credential handoff for the application's initial login form.
@@ -246,84 +335,115 @@ export function createOAuthBff(config: OAuthBffConfig) {
       return reply({ error: 'INVALID_AUTH_RETURN_PATH' }, 400);
     }
 
-    // Reuse the existing PKCE/state flow and database; never create a parallel
-    // app-auth token or store a password in the application database.
-    const started = await start(new Request(
-      configOrigin(config).origin + '/api/auth/oidc/start?method=email&next=' + encodeURIComponent(next),
-    ));
-    const authorization = started.headers.get('location');
-    const flowCookie = started.headers.get('set-cookie')?.split(';')[0];
-    if (started.status !== 303 || !authorization || !flowCookie) {
-      return reply({ error: 'OAUTH_EMAIL_FLOW_UNAVAILABLE' }, 503);
-    }
-
-    try {
-      const upstream = config.fetcher || fetch;
-      const loginRedirect = await upstream(authorization, { method: 'GET', cache: 'no-store', redirect: 'manual' });
-      const location = loginRedirect.headers.get('location');
-      if (loginRedirect.status < 300 || loginRedirect.status >= 400 || !location) {
+    const upstream = config.fetcher || fetch;
+    for (let index = 0; index < issuers.length; index++) {
+      const targetIssuer = issuers[index]!;
+      const targetIssuerOrigin = new URL(targetIssuer).origin;
+      const hasNext = index + 1 < issuers.length;
+      let targetClientId: string;
+      try {
+        targetClientId = await resolveClientId(targetIssuer);
+      } catch (err) {
+        const retryable = (err as { failoverRetryable?: boolean } | null)?.failoverRetryable;
+        if (hasNext && retryable !== false) continue;
         return reply({ error: 'OAUTH_EMAIL_FLOW_UNAVAILABLE' }, 503);
       }
-      const loginPage = new URL(location, config.issuer);
-      const issuerOrigin = new URL(config.issuer).origin;
-      // Never follow arbitrary upstream redirects or accept unsigned OAuth
-      // parameters supplied by the application.
-      if (loginPage.origin !== issuerOrigin || loginPage.pathname !== '/' ||
-          loginPage.searchParams.getAll('sig').length !== 1 ||
-          !loginPage.searchParams.getAll('ba_param').includes('client_id')) {
-        return reply({ error: 'OAUTH_EMAIL_QUERY_INVALID' }, 502);
+
+      // Reuse the existing PKCE/state flow and database; never create a parallel
+      // app-auth token or store a password in the application database.
+      const started = await beginFlowForIssuer(
+        new Request(configOrigin(config).origin + '/api/auth/oidc/start?method=email&next=' + encodeURIComponent(next)),
+        targetIssuer,
+        targetClientId,
+      );
+      const authorization = started.headers.get('location');
+      const flowCookie = started.headers.get('set-cookie')?.split(';')[0];
+      if (started.status !== 303 || !authorization || !flowCookie) {
+        return reply({ error: 'OAUTH_EMAIL_FLOW_UNAVAILABLE' }, 503);
       }
-      const signedNames = new Set(['sig', 'ba_param', ...loginPage.searchParams.getAll('ba_param')]);
-      const oauthQuery = new URLSearchParams(
-        [...loginPage.searchParams].filter(([key]) => signedNames.has(key)),
-      ).toString();
-      const signed = new URLSearchParams(oauthQuery);
-      if (oauthQuery.length > 8192 || signed.get('client_id') !== config.clientId ||
-          signed.get('redirect_uri') !== config.redirectUri ||
-          signed.get('login_method') !== 'email') {
-        return reply({ error: 'OAUTH_EMAIL_QUERY_INVALID' }, 502);
+
+      try {
+        const loginRedirect = await upstream(authorization, { method: 'GET', cache: 'no-store', redirect: 'manual' });
+        if (isFailoverLuthResponse(loginRedirect) && hasNext) {
+          void loginRedirect.body?.cancel?.().catch(() => undefined);
+          continue;
+        }
+        const location = loginRedirect.headers.get('location');
+        if (loginRedirect.status < 300 || loginRedirect.status >= 400 || !location) {
+          return reply({ error: 'OAUTH_EMAIL_FLOW_UNAVAILABLE' }, 503);
+        }
+        const loginPage = new URL(location, targetIssuer);
+        // Never follow arbitrary upstream redirects or accept unsigned OAuth
+        // parameters supplied by the application.
+        if (loginPage.origin !== targetIssuerOrigin || loginPage.pathname !== '/' ||
+            loginPage.searchParams.getAll('sig').length !== 1 ||
+            !loginPage.searchParams.getAll('ba_param').includes('client_id')) {
+          return reply({ error: 'OAUTH_EMAIL_QUERY_INVALID' }, 502);
+        }
+        const signedNames = new Set(['sig', 'ba_param', ...loginPage.searchParams.getAll('ba_param')]);
+        const oauthQuery = new URLSearchParams(
+          [...loginPage.searchParams].filter(([key]) => signedNames.has(key)),
+        ).toString();
+        const signed = new URLSearchParams(oauthQuery);
+        if (oauthQuery.length > 8192 || signed.get('client_id') !== targetClientId ||
+            signed.get('redirect_uri') !== config.redirectUri ||
+            signed.get('login_method') !== 'email') {
+          return reply({ error: 'OAUTH_EMAIL_QUERY_INVALID' }, 502);
+        }
+        const credentials = operation === 'sign-up'
+          ? { email, password, name, oauth_query: oauthQuery }
+          : { email, password, oauth_query: oauthQuery };
+        const signedIn = await upstream(targetIssuer + '/' + operation + '/email', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(credentials), cache: 'no-store', redirect: 'manual',
+        });
+        if (signedIn.status === 400 || signedIn.status === 401 || signedIn.status === 403) {
+          return reply({ error: operation === 'sign-up' ? 'ACCOUNT_CREATION_REJECTED' : 'INVALID_EMAIL_CREDENTIALS' }, 401);
+        }
+        if (isFailoverLuthResponse(signedIn) && hasNext) {
+          void signedIn.body?.cancel?.().catch(() => undefined);
+          continue;
+        }
+        if (!signedIn.ok && !(signedIn.status >= 300 && signedIn.status < 400)) {
+          return reply({ error: 'LUTH_EMAIL_AUTH_UNAVAILABLE' }, 503);
+        }
+        let destination = signedIn.headers.get('location');
+        if (!destination && signedIn.ok) {
+          const data = await signedIn.json() as Record<string, unknown>;
+          if (typeof data.url === 'string') destination = data.url;
+        }
+        if (!destination) return reply({ error: 'OAUTH_EMAIL_CONTINUATION_UNAVAILABLE' }, 502);
+        const target = new URL(destination, targetIssuerOrigin);
+        // First-party authorization can complete without visiting Luth's
+        // credential screen. Third-party consent still requires hosted UX.
+        // Never transform a consent/login redirect into authorization.
+        if (target.origin !== configOrigin(config).origin ||
+            target.pathname !== new URL(config.redirectUri).pathname) {
+          return reply({ error: 'OAUTH_INTERACTIVE_CONSENT_REQUIRED' }, 409);
+        }
+        const completed = await callback(new Request(target.toString(), {
+          headers: { cookie: flowCookie },
+        }));
+        const setCookies = completed.headers.getSetCookie();
+        const sessionCookie = setCookies.find(value =>
+          value.startsWith(cookieName(config, 'session') + '='),
+        );
+        if (completed.status !== 303 || !sessionCookie) {
+          return reply({ error: 'OAUTH_EMAIL_CALLBACK_REJECTED' }, 502);
+        }
+        const response = Response.json({ success: true }, { headers: { 'cache-control': 'no-store' } });
+        response.headers.append('set-cookie', sessionCookie);
+        const issuerCookie = setCookies.find(value =>
+          value.startsWith(cookieName(config, 'issuer') + '='),
+        );
+        if (issuerCookie) response.headers.append('set-cookie', issuerCookie);
+        return response;
+      } catch {
+        if (hasNext) continue;
+        return reply({ error: 'OAUTH_EMAIL_FLOW_UNAVAILABLE' }, 503);
       }
-      const credentials = operation === 'sign-up'
-        ? { email, password, name, oauth_query: oauthQuery }
-        : { email, password, oauth_query: oauthQuery };
-      const signedIn = await upstream(config.issuer + '/' + operation + '/email', {
-        method: 'POST', headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(credentials), cache: 'no-store', redirect: 'manual',
-      });
-      if (signedIn.status === 400 || signedIn.status === 401 || signedIn.status === 403) {
-        return reply({ error: operation === 'sign-up' ? 'ACCOUNT_CREATION_REJECTED' : 'INVALID_EMAIL_CREDENTIALS' }, 401);
-      }
-      if (!signedIn.ok && !(signedIn.status >= 300 && signedIn.status < 400)) {
-        return reply({ error: 'LUTH_EMAIL_AUTH_UNAVAILABLE' }, 503);
-      }
-      let destination = signedIn.headers.get('location');
-      if (!destination && signedIn.ok) {
-        const data = await signedIn.json() as Record<string, unknown>;
-        if (typeof data.url === 'string') destination = data.url;
-      }
-      if (!destination) return reply({ error: 'OAUTH_EMAIL_CONTINUATION_UNAVAILABLE' }, 502);
-      const target = new URL(destination, issuerOrigin);
-      // First-party authorization can complete without visiting Luth's
-      // credential screen. Third-party consent still requires hosted UX.
-      // Never transform a consent/login redirect into authorization.
-      if (target.origin !== configOrigin(config).origin ||
-          target.pathname !== new URL(config.redirectUri).pathname) {
-        return reply({ error: 'OAUTH_INTERACTIVE_CONSENT_REQUIRED' }, 409);
-      }
-      const completed = await callback(new Request(target.toString(), {
-        headers: { cookie: flowCookie },
-      }));
-      const sessionCookie = completed.headers.get('set-cookie');
-      if (completed.status !== 303 || !sessionCookie ||
-          !sessionCookie.startsWith(cookieName(config, 'session') + '=')) {
-        return reply({ error: 'OAUTH_EMAIL_CALLBACK_REJECTED' }, 502);
-      }
-      return Response.json({ success: true }, { headers: {
-        'set-cookie': sessionCookie, 'cache-control': 'no-store',
-      } });
-    } catch {
-      return reply({ error: 'OAUTH_EMAIL_FLOW_UNAVAILABLE' }, 503);
     }
+    return reply({ error: 'OAUTH_EMAIL_FLOW_UNAVAILABLE' }, 503);
   }
 
   async function callback(request: Request): Promise<Response> {
@@ -331,9 +451,10 @@ export function createOAuthBff(config: OAuthBffConfig) {
     const url = new URL(request.url);
     const state = url.searchParams.get('state') || '';
     const code = url.searchParams.get('code') || '';
+    const callbackIss = url.searchParams.get('iss') || '';
     const expected = exactCookie(request, cookieName(config, 'flow'));
     if (!expected || !sameValue(state, expected) || !/^[A-Za-z0-9_-]{43}$/.test(state) ||
-        url.searchParams.get('iss') !== config.issuer ||
+        !issuers.includes(callbackIss) ||
         url.searchParams.getAll('iss').length !== 1 ||
         url.searchParams.getAll('state').length !== 1 ||
         url.searchParams.getAll('code').length !== 1 ||
@@ -351,13 +472,21 @@ export function createOAuthBff(config: OAuthBffConfig) {
       [await sha256(state), config.appId, config.redirectUri],
     );
     if (flow.rows.length !== 1) return reply({ error: 'OAUTH_STATE_EXPIRED_OR_REPLAYED' }, 400);
-    const verifier = await unseal(String(flow.rows[0].verifier_encrypted), config);
-    const tokens = await exchange(config, new URLSearchParams({
-      ...Object.fromEntries(clientCredentials(config)),
+    const { verifier, issuer: flowIssuer } = await unsealFlowPayload(String(flow.rows[0].verifier_encrypted));
+    if (callbackIss !== flowIssuer) {
+      const response = reply({ error: 'OAUTH_CALLBACK_REJECTED' }, 400);
+      response.headers.append('set-cookie', clearCookie(config, 'flow'));
+      return response;
+    }
+    const targetClientId = await resolveClientId(flowIssuer);
+    const flowIssuerOrigin = new URL(flowIssuer).origin;
+    const tokens = await exchange(config, flowIssuer, new URLSearchParams({
+      ...Object.fromEntries(clientCredentials(targetClientId, config)),
       grant_type: 'authorization_code', code, redirect_uri: config.redirectUri, code_verifier: verifier,
     }));
-    const principal = await userInfo(config, tokens.access_token);
-    if (!principal) return reply({ error: 'OAUTH_PRINCIPAL_REJECTED' }, 401);
+    const verified = await userInfo(config, [flowIssuerOrigin], flowIssuerOrigin, tokens.access_token);
+    if (!verified) return reply({ error: 'OAUTH_PRINCIPAL_REJECTED' }, 401);
+    const principal = verified.user;
 
     const opaque = nonce();
     const sessionId = crypto.randomUUID();
@@ -371,16 +500,26 @@ export function createOAuthBff(config: OAuthBffConfig) {
         new Date(now() + SESSION_MS).toISOString()],
     );
     const location = new URL(localReturnTo(flow.rows[0].return_to, config), configOrigin(config));
-    return new Response(null, { status: 303, headers: {
+    const response = new Response(null, { status: 303, headers: {
       location: location.toString(), 'cache-control': 'no-store', 'referrer-policy': 'no-referrer',
-      'set-cookie': cookie(config, 'session', opaque, SESSION_MS / 1000),
-      // The flow cookie is overwritten by a subsequent attempt. Never reuse a consumed state.
     } });
+    response.headers.append('set-cookie', cookie(config, 'session', opaque, SESSION_MS / 1000));
+    response.headers.append('set-cookie', cookie(config, 'issuer', encodeIssuerCookie(flowIssuerOrigin), SESSION_MS / 1000));
+    return response;
   }
 
-  async function resolveSessionWithToken(request: Request): Promise<{ session: OAuthBffSession; accessToken: string } | null> {
+  async function resolveSessionWithToken(request: Request): Promise<{
+    session: OAuthBffSession;
+    accessToken: string;
+    issuerOrigin: string;
+  } | null> {
     const opaque = exactCookie(request, cookieName(config, 'session'));
     if (!opaque) return null;
+    const pinnedOrigin = decodeIssuerCookie(
+      rawCookie(request, cookieName(config, 'issuer')),
+      issuerOrigins,
+    );
+    const orderedOrigins = orderLuthOrigins(issuerOrigins, pinnedOrigin);
     const hash = await sha256(opaque);
     const found = await db.query(
       'SELECT session_id,principal_id,email,display_name,access_encrypted,refresh_encrypted,access_expires_at,expires_at,revision ' +
@@ -393,16 +532,29 @@ export function createOAuthBff(config: OAuthBffConfig) {
     let token = await unseal(String(row.access_encrypted), config);
     if (new Date(row.access_expires_at).getTime() <= now() + ACCESS_SKEW_MS) {
       if (!row.refresh_encrypted) return null;
-      const refreshed = await exchange(config, new URLSearchParams({
-        ...Object.fromEntries(clientCredentials(config)), grant_type: 'refresh_token',
-        refresh_token: await unseal(String(row.refresh_encrypted), config),
-      }));
+      const refreshPlain = await unseal(String(row.refresh_encrypted), config);
+      let refreshed: { access_token: string; refresh_token?: string; expires_in: number } | null = null;
+      for (let i = 0; i < orderedOrigins.length; i++) {
+        const targetIssuer = orderedOrigins[i]! + '/api/auth';
+        const targetClientId = await resolveClientId(targetIssuer);
+        try {
+          refreshed = await exchange(config, targetIssuer, new URLSearchParams({
+            ...Object.fromEntries(clientCredentials(targetClientId, config)),
+            grant_type: 'refresh_token',
+            refresh_token: refreshPlain,
+          }));
+          break;
+        } catch (err) {
+          if (i + 1 >= orderedOrigins.length) throw err;
+        }
+      }
+      if (!refreshed) return null;
       const updated = await db.query(
         'UPDATE public.kloks_oidc_sessions SET access_encrypted=$1,refresh_encrypted=$2,access_expires_at=$3, ' +
         'revision=revision+1 WHERE session_hash=$4 AND app_id=$5 AND revision=$6 AND revoked_at IS NULL ' +
         'AND expires_at>clock_timestamp() RETURNING session_id,principal_id,email,display_name,expires_at',
         [await seal(refreshed.access_token, config),
-          await seal(refreshed.refresh_token || await unseal(String(row.refresh_encrypted), config), config),
+          await seal(refreshed.refresh_token || refreshPlain, config),
           new Date(now() + refreshed.expires_in * 1000).toISOString(), hash, config.appId, row.revision],
       );
       if (updated.rows.length !== 1) return null;
@@ -411,15 +563,16 @@ export function createOAuthBff(config: OAuthBffConfig) {
     }
     // Luth validates the token on every protected request; the browser's cookie
     // alone never establishes a principal or workspace authorization.
-    const current = await userInfo(config, token);
-    if (!current || current.id !== row.principal_id || current.email !== row.email) return null;
+    const verified = await userInfo(config, issuerOrigins, pinnedOrigin, token);
+    if (!verified || verified.user.id !== row.principal_id || verified.user.email !== row.email) return null;
     return {
       session: {
         authenticated: true,
-        user: current,
+        user: verified.user,
         session: { id: String(row.session_id), expiresAt: new Date(row.expires_at).toISOString() },
       },
       accessToken: token,
+      issuerOrigin: verified.issuerOrigin,
     };
   }
 
@@ -443,24 +596,31 @@ export function createOAuthBff(config: OAuthBffConfig) {
     if (!/^Bearer\s+[\w.~+\/-]{24,2048}$/i.test(authorizationHeader)) {
       throw new Error('AUTHENTICATION_REQUIRED');
     }
-    const issuerOrigin = new URL(config.issuer).origin;
-    const response = await (config.fetcher || fetch)(issuerOrigin + '/api/storage/connections/google/connect', {
+    const pinnedOrigin = resolved?.issuerOrigin ?? decodeIssuerCookie(
+      rawCookie(request, cookieName(config, 'issuer')),
+      issuerOrigins,
+    );
+    const result = await fetchLuthWithFailover('/api/storage/connections/google/connect', {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: authorizationHeader },
       body: JSON.stringify({ returnTo: returnUrl.toString() }),
       cache: 'no-store',
       redirect: 'manual',
+    }, {
+      luthUrls: issuerOrigins,
+      preferredOrigin: pinnedOrigin,
+      transport: config.fetcher,
     });
-    if (!response.ok) {
-      const err = await response.json().catch(() => null) as { error?: unknown } | null;
+    if (!result.response.ok) {
+      const err = await result.response.json().catch(() => null) as { error?: unknown } | null;
       throw new Error(typeof err?.error === 'string' ? err.error : 'LUTH_GOOGLE_DRIVE_CONNECT_FAILED');
     }
-    const value = await response.json() as Record<string, unknown>;
+    const value = await result.response.json() as Record<string, unknown>;
     if (value.success !== true || typeof value.authorizationUrl !== 'string' || typeof value.expiresAt !== 'string') {
       throw new Error('LUTH_GOOGLE_DRIVE_CONNECT_INVALID');
     }
     const startUrl = new URL(value.authorizationUrl);
-    if (startUrl.origin !== issuerOrigin ||
+    if (startUrl.origin !== result.origin ||
         startUrl.pathname !== '/api/storage/connections/google/start' ||
         !startUrl.searchParams.get('state')) {
       throw new Error('LUTH_GOOGLE_DRIVE_START_URL_INVALID');
@@ -471,8 +631,14 @@ export function createOAuthBff(config: OAuthBffConfig) {
   async function session(request: Request): Promise<Response> {
     if (request.method !== 'GET') return reply({ error: 'METHOD_NOT_ALLOWED' }, 405);
     try {
-      const active = await getSession(request);
-      return active ? reply(active, 200) : reply({ authenticated: false }, 401);
+      const active = await resolveSessionWithToken(request);
+      if (!active) return reply({ authenticated: false }, 401);
+      const response = reply(active.session, 200);
+      const pinnedOrigin = decodeIssuerCookie(rawCookie(request, cookieName(config, 'issuer')), issuerOrigins);
+      if (active.issuerOrigin !== pinnedOrigin && issuers.length > 1) {
+        response.headers.append('set-cookie', cookie(config, 'issuer', encodeIssuerCookie(active.issuerOrigin), SESSION_MS / 1000));
+      }
+      return response;
     } catch {
       // Temporary network outages must not erase the user's session cookie.
       return reply({ authenticated: false, error: 'LUTH_SESSION_UNAVAILABLE' }, 503);
@@ -485,6 +651,11 @@ export function createOAuthBff(config: OAuthBffConfig) {
         request.headers.get('sec-fetch-site') === 'cross-site') return reply({ error: 'ORIGIN_DENIED' }, 403);
     const opaque = exactCookie(request, cookieName(config, 'session'));
     if (opaque) {
+      const pinnedOrigin = decodeIssuerCookie(
+        rawCookie(request, cookieName(config, 'issuer')),
+        issuerOrigins,
+      );
+      const orderedOrigins = orderLuthOrigins(issuerOrigins, pinnedOrigin);
       const hash = await sha256(opaque);
       const active = await db.query(
         'SELECT refresh_encrypted FROM public.kloks_oidc_sessions WHERE session_hash=$1 ' +
@@ -498,25 +669,44 @@ export function createOAuthBff(config: OAuthBffConfig) {
       );
       const token = active.rows[0]?.refresh_encrypted;
       if (typeof token === 'string' && token) {
-        const revoke = await (config.fetcher || fetch)(config.issuer + '/oauth2/revoke', {
-          method: 'POST',
-          headers: { 'content-type': 'application/x-www-form-urlencoded' },
-          body: new URLSearchParams({
-            ...Object.fromEntries(clientCredentials(config)),
-            token: await unseal(token, config),
-            token_type_hint: 'refresh_token',
-          }),
-          cache: 'no-store', redirect: 'manual',
-        }).catch(() => null);
+        const plainRefresh = await unseal(token, config);
+        const upstream = config.fetcher || fetch;
+        let revoke: Response | null = null;
+        for (let i = 0; i < orderedOrigins.length; i++) {
+          const targetIssuer = orderedOrigins[i]! + '/api/auth';
+          const targetClientId = await resolveClientId(targetIssuer).catch(() => config.clientId);
+          try {
+            revoke = await upstream(targetIssuer + '/oauth2/revoke', {
+              method: 'POST',
+              headers: { 'content-type': 'application/x-www-form-urlencoded' },
+              body: new URLSearchParams({
+                ...Object.fromEntries(clientCredentials(targetClientId, config)),
+                token: plainRefresh,
+                token_type_hint: 'refresh_token',
+              }),
+              cache: 'no-store', redirect: 'manual',
+            });
+            if (isFailoverLuthResponse(revoke) && i + 1 < orderedOrigins.length) {
+              void revoke.body?.cancel?.().catch(() => undefined);
+              continue;
+            }
+            break;
+          } catch {
+            revoke = null;
+            if (i + 1 >= orderedOrigins.length) break;
+          }
+        }
         if (!revoke?.ok) {
           const failed = reply({ success: false, error: 'LUTH_REFRESH_TOKEN_REVOCATION_UNVERIFIED' }, 503);
           failed.headers.append('set-cookie', clearCookie(config, 'session'));
+          failed.headers.append('set-cookie', clearCookie(config, 'issuer'));
           return failed;
         }
       }
     }
     const response = reply({ success: true }, 200);
     response.headers.append('set-cookie', clearCookie(config, 'session'));
+    response.headers.append('set-cookie', clearCookie(config, 'issuer'));
     return response;
   }
 
