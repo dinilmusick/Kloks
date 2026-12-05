@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { AikoRuntime } from './runtime.js';
-import { createNodeQuickJsSmallScriptExecutor } from './quickjs-node.js';
+import { createNodeQuickJsSmallScriptExecutor } from '../dist/quickjs-node.js';
+import { createWorkerQuickJsSmallScriptExecutor } from './quickjs-worker.js';
 import { DEFAULT_SMALL_SCRIPT_LIMITS, executeSmallScript } from './smallScript.js';
 
 function createWorkspace() {
@@ -287,6 +288,14 @@ describe('Aiko flow persistence (Phase 4)', () => {
 
 describe('Aiko isolated JavaScript execution (Phase 5)', () => {
   it('enforces QuickJS sandbox hardening, limits, JSON boundary, and cancellation', async () => {
+    const workerExecutor = createWorkerQuickJsSmallScriptExecutor();
+    const directOut = await executeSmallScript(
+      workerExecutor,
+      'return { doubled: inputs.n * 2 };',
+      { n: 21 },
+    );
+    expect(directOut).toEqual({ doubled: 42 });
+
     const executor = createNodeQuickJsSmallScriptExecutor();
     const out = await executeSmallScript(
       executor,
