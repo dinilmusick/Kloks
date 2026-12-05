@@ -38,7 +38,7 @@ function requiredText(value: unknown, field: string): string {
 
 function directoryKind(agent: AikoAgentDefinition): AikoDirectoryAgentKind {
   if (agent.agentType === 'ENDPOINT' || agent.sourceKind === 'endpoint') return 'endpoint';
-  if (agent.sourceKind === 'fod-flow') return 'workflow';
+  if (agent.sourceKind === 'flow') return 'workflow';
   return 'app';
 }
 
