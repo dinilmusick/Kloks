@@ -1,4 +1,4 @@
-export type CapabilityKind='endpoint'|'service'|'fod-flow'|'gutts'|'knowledge'|'agent';
+export type CapabilityKind='endpoint'|'service'|'flow'|'gutts'|'knowledge'|'agent';
 export type TaskStatus='submitted'|'working'|'input-required'|'auth-required'|'completed'|'failed'|'canceled'|'rejected';
 
 export interface JsonSchema { type?:string; properties?:Record<string,unknown>; required?:string[]; [key:string]:unknown }
