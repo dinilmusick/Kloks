@@ -8,12 +8,12 @@ Enable the interpreter explicitly from a Node.js backend.
 import { AikoFlowRuntime } from '@ultrst-armada/kloks/aiko';
 import { createNodeQuickJsSmallScriptExecutor } from '@ultrst-armada/kloks/aiko/quickjs-node';
 
-const aiko-flow = new AikoFlowRuntime({
+const aikoFlow = new AikoFlowRuntime({
   workspaceId,
   workspaceService,
   scriptExecutor: createNodeQuickJsSmallScriptExecutor(),
 });
-await aiko-flow.executeFlow(flowId, { input: 42 }, { signal });
+await aikoFlow.executeFlow(flowId, { input: 42 }, { signal });
 ```
 
 The opt-in export loads the QuickJS-WASM distribution. Each execution runs in a separate Node.js worker thread with an empty environment and a fresh interpreter runtime and context. The caller enforces a deadline and can terminate the thread for in-flight cancellation or if the interpreter misses an interrupt poll. The guest receives no host functions, module resolver, credentials, network, or filesystem. Guest dynamic evaluation and function constructors are disabled. Results cross the boundary as UTF-8-limited JSON. Guest exception contents are kept inside the interpreter.
