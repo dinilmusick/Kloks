@@ -1,7 +1,7 @@
 {
   "name": "@kloks/aiko",
   "version": "1.0.0",
-  "description": "Embedded Aiko application module runtime for Skipo applications.",
+  "description": "Unified Aiko agent and orchestration runtime module.",
   "type": "module",
   "private": false,
   "publishConfig": {
