@@ -4,10 +4,10 @@ import {
 } from './facadeInvocation.js';
 import { createFacadeRemoteClient, type RemoteFacadeOperation, type VerifiedFacadeDeployment } from './facadeRemoteClient.js';
 import {
-  createFodWorkflowDeploymentResolver,
-  type FodCurrentPublishedReference,
-  type FodWorkflowDeploymentAuthorityOptions,
-} from './facadeFodResolver.js';
+  createAikoFlowWorkflowDeploymentResolver,
+  type AikoFlowCurrentPublishedReference,
+  type AikoFlowWorkflowDeploymentAuthorityOptions,
+} from './facadeAikoFlowResolver.js';
 
 const appId = 'app-b';
 const workspace = 'workspace-B';
@@ -67,7 +67,7 @@ function fixture() {
     },
     delegateCredential: async () => { throw new Error('nested delegation disabled'); },
   });
-  const options: FodWorkflowDeploymentAuthorityOptions = {
+  const options: AikoFlowWorkflowDeploymentAuthorityOptions = {
     environment: 'production',
     authorizeCurrentWorkflow: async (targetApp, targetWorkspace, selector) =>
       state.ownerApproved && state.published && state.currentVersion === selector.version &&
@@ -77,7 +77,7 @@ function fixture() {
           appId, targetWorkspaceId: workspace, operationId: selector.id,
           workflowId: 'flow-secret-123', version: selector.version,
         } : null,
-    locateVerifiedWorkflowHost: async (_reference: Readonly<FodCurrentPublishedReference>, _env, _signal, pinned) => {
+    locateVerifiedWorkflowHost: async (_reference: Readonly<AikoFlowCurrentPublishedReference>, _env, _signal, pinned) => {
       state.selections.push(pinned);
       return { appId, deploymentId: state.hostId, origin: 'https://app-b.example.com' };
     },
@@ -87,7 +87,7 @@ function fixture() {
       verified: true, leaseExpiresAt: Date.now() + 20_000,
     } : null,
   };
-  const resolveWorkflowDeployment = createFodWorkflowDeploymentResolver(options);
+  const resolveWorkflowDeployment = createAikoFlowWorkflowDeploymentResolver(options);
   const getAudienceBearer = vi.fn(async (_deployment: VerifiedFacadeDeployment, selector: RemoteFacadeOperation | undefined) => {
     expect(selector?.kind).toBe('workflow');
     state.minted++;
@@ -103,13 +103,13 @@ function fixture() {
   return { state, options, remote, target, fetcher, getAudienceBearer, resolveDeployment };
 }
 
-describe('FOD owner-granted workflow dispatch over verified Skipo host', () => {
+describe('Aiko flow owner-granted workflow dispatch over verified Skipo host', () => {
   it('executes an exact owner workflow revision without relying on a static registry descriptor', async () => {
     const { remote, state, resolveDeployment, fetcher } = fixture();
-    await expect(remote.invokeWorkflow(appId, invoke('fod-1'))).resolves.toEqual({
+    await expect(remote.invokeWorkflow(appId, invoke('aiko-flow-1'))).resolves.toEqual({
       output: {
         flowId: 'flow-secret-123', version: 'v4', input: { report: 7 },
-      }, invocationId: 'fod-1',
+      }, invocationId: 'aiko-flow-1',
     });
     expect(resolveDeployment).not.toHaveBeenCalled();
     expect(state.selections).toEqual([undefined, deploymentId, deploymentId]);
@@ -122,7 +122,7 @@ describe('FOD owner-granted workflow dispatch over verified Skipo host', () => {
         audience: appId, invoker: { kind: 'workflow-agent', id: 'workflow-agent-A' },
       },
       authority: { operationId: 'workflow.report', version: 'v4',
-        targetWorkspaceId: workspace, invocationId: 'fod-1', transport: 'http' },
+        targetWorkspaceId: workspace, invocationId: 'aiko-flow-1', transport: 'http' },
       operation: { kind: 'workflow', workflowId: 'flow-secret-123' },
     });
     expect(Object.isFrozen(context)).toBe(true);
@@ -133,37 +133,37 @@ describe('FOD owner-granted workflow dispatch over verified Skipo host', () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
-  it('denies missing FOD authority without attempting static capability fallback or minting a bearer', async () => {
+  it('denies missing Aiko flow authority without attempting static capability fallback or minting a bearer', async () => {
     const { state, resolveDeployment, getAudienceBearer } = fixture();
     const remote = createFacadeRemoteClient({
       environment: 'production', resolveDeployment,
       approveOrigin: async () => true, getAudienceBearer,
     });
-    await expect(remote.invokeWorkflow(appId, invoke('fod-no-authority')))
+    await expect(remote.invokeWorkflow(appId, invoke('aiko-flow-no-authority')))
       .rejects.toMatchObject({ code: 'WORKFLOW_AUTHORITY_REQUIRED' });
     expect(resolveDeployment).not.toHaveBeenCalled();
     expect(getAudienceBearer).not.toHaveBeenCalled();
     expect(state.dispatches).toBe(0);
   });
 
-  it('refuses revoked FOD grants and withdrawn immutable versions before dispatch', async () => {
+  it('refuses revoked Aiko flow grants and withdrawn immutable versions before dispatch', async () => {
     const { remote, state, fetcher } = fixture();
     state.ownerApproved = false;
-    await expect(remote.invokeWorkflow(appId, invoke('fod-revoked')))
+    await expect(remote.invokeWorkflow(appId, invoke('aiko-flow-revoked')))
       .rejects.toMatchObject({ code: 'DEPLOYMENT_UNAVAILABLE' });
     state.ownerApproved = true;
     state.currentVersion = 'v5';
-    await expect(remote.invokeWorkflow(appId, invoke('fod-retired')))
+    await expect(remote.invokeWorkflow(appId, invoke('aiko-flow-retired')))
       .rejects.toMatchObject({ code: 'DEPLOYMENT_UNAVAILABLE' });
     state.currentVersion = 'v4';
     state.published = false;
-    await expect(remote.invokeWorkflow(appId, invoke('fod-withdrawn')))
+    await expect(remote.invokeWorkflow(appId, invoke('aiko-flow-withdrawn')))
       .rejects.toMatchObject({ code: 'DEPLOYMENT_UNAVAILABLE' });
     expect(state.dispatches).toBe(0);
     expect(fetcher).not.toHaveBeenCalled();
   });
 
-  it('rejects a sibling verified deployment before dispatch despite a valid FOD owner grant', async () => {
+  it('rejects a sibling verified deployment before dispatch despite a valid Aiko flow owner grant', async () => {
     const { remote, state, fetcher } = fixture();
     let checks = 0;
     const original = state.selections.push.bind(state.selections);
@@ -172,7 +172,7 @@ describe('FOD owner-granted workflow dispatch over verified Skipo host', () => {
       if (checks === 2) state.hostId = otherDeployment;
       return original(...items);
     };
-    await expect(remote.invokeWorkflow(appId, invoke('fod-other-host')))
+    await expect(remote.invokeWorkflow(appId, invoke('aiko-flow-other-host')))
       .rejects.toMatchObject({ code: 'DEPLOYMENT_REVOKED' });
     expect(state.dispatches).toBe(0);
     expect(fetcher).not.toHaveBeenCalled();
@@ -181,7 +181,7 @@ describe('FOD owner-granted workflow dispatch over verified Skipo host', () => {
   it('suppresses workflow results when owning publication or session is withdrawn during execution', async () => {
     const { remote, state, fetcher } = fixture();
     state.slow = true;
-    const running = remote.invokeWorkflow(appId, invoke('fod-midflight-revoke'));
+    const running = remote.invokeWorkflow(appId, invoke('aiko-flow-midflight-revoke'));
     await new Promise(resolve => setTimeout(resolve, 25));
     state.ownerApproved = false;
     await expect(running).rejects.toMatchObject({ code: 'ACCESS_REVOKED' });
@@ -189,14 +189,14 @@ describe('FOD owner-granted workflow dispatch over verified Skipo host', () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
-  it('rejects malformed standalone FOD selector and unverified host leases', async () => {
+  it('rejects malformed standalone Aiko flow selector and unverified host leases', async () => {
     const { remote, state } = fixture();
     state.leaseLive = false;
-    await expect(remote.invokeWorkflow(appId, invoke('fod-no-lease')))
+    await expect(remote.invokeWorkflow(appId, invoke('aiko-flow-no-lease')))
       .rejects.toMatchObject({ code: 'DEPLOYMENT_UNAVAILABLE' });
     state.leaseLive = true;
     state.hostId = 'not-a-uuid';
-    await expect(remote.invokeWorkflow(appId, invoke('fod-invalid-id')))
+    await expect(remote.invokeWorkflow(appId, invoke('aiko-flow-invalid-id')))
       .rejects.toMatchObject({ code: 'DEPLOYMENT_UNAVAILABLE' });
     expect(state.dispatches).toBe(0);
   });

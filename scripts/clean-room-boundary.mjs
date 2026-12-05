@@ -140,11 +140,19 @@ try {
     }
   }
 
-  const fodProbe = path.join(consumer, "fod-probe.mjs");
-  fs.writeFileSync(fodProbe, [
+  const aikoProbe = path.join(consumer, "aiko-probe.mjs");
+  fs.writeFileSync(aikoProbe, [
     "const assert = (await import('node:assert/strict')).default;",
-    "const { executeSmallScript, DEFAULT_SMALL_SCRIPT_LIMITS } = await import(" + JSON.stringify(pkg.name + "/fod") + ");",
-    "const { createNodeQuickJsSmallScriptExecutor } = await import(" + JSON.stringify(pkg.name + "/fod/quickjs-node") + ");",
+    "const aiko = await import(" + JSON.stringify(pkg.name + "/aiko") + ");",
+    "const { AikoRuntime, AikoFlowRuntime, executeAikoFlow, endpointToNode, scanBackendFacadeToNodes, executeSmallScript, DEFAULT_SMALL_SCRIPT_LIMITS } = aiko;",
+    "assert.equal(typeof AikoRuntime, 'function');",
+    "assert.equal(typeof AikoFlowRuntime, 'function');",
+    "assert.equal(typeof executeAikoFlow, 'function');",
+    "assert.equal(typeof endpointToNode, 'function');",
+    "assert.equal(typeof scanBackendFacadeToNodes, 'function');",
+    "await assert.rejects(() => import(" + JSON.stringify(pkg.name + "/fod") + "));",
+    "await assert.rejects(() => import(" + JSON.stringify(pkg.name + "/fod/quickjs-node") + "));",
+    "const { createNodeQuickJsSmallScriptExecutor } = await import(" + JSON.stringify(pkg.name + "/aiko/quickjs-node") + ");",
     "const scriptExecutor = createNodeQuickJsSmallScriptExecutor();",
     "assert.deepEqual(await executeSmallScript(scriptExecutor, 'return [inputs.answer, typeof process, typeof fetch]', { answer: 42 }), [42, 'undefined', 'undefined']);",
     "const limits = { ...DEFAULT_SMALL_SCRIPT_LIMITS, wallMs: 30 };",
@@ -155,8 +163,8 @@ try {
     "await assert.rejects(pending, { code: 'CANCELLED' });",
     "assert.equal(await executeSmallScript(scriptExecutor, 'return 7;', {}), 7);",
   ].join("\n") + "\n");
-  execFileSync(process.execPath, [fodProbe], {cwd: consumer, stdio: "pipe"});
-  console.log("PACKED NODE FOD QUICKJS PASSED: execution, capability isolation, timeout, cancellation, and recovery.");
+  execFileSync(process.execPath, [aikoProbe], {cwd: consumer, stdio: "pipe"});
+  console.log("PACKED NODE AIKO ORCHESTRATION & QUICKJS PASSED: public API, FOD removal, capability isolation, timeout, cancellation, and recovery.");
 
   const typesProbe = path.join(consumer, "types-probe.mts");
   fs.writeFileSync(typesProbe, [

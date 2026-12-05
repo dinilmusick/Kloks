@@ -7,7 +7,7 @@
       "id": "aiko",
       "name": "Aiko Application Module",
       "version": "1.0.0",
-      "description": "Embedded Aiko agent runtime, intelligence resolution, and API key synchronization module for Skipo applications.",
+      "description": "Unified Aiko agent and orchestration runtime with flow execution, AI-agent invocation, intelligence resolution, and API key synchronization for consuming applications.",
       "backend": {
         "package": "@ultrst-armada/kloks",
         "subpath": "aiko",
