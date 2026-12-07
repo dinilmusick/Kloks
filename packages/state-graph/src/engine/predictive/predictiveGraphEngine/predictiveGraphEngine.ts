@@ -121,7 +121,7 @@ export function computePredictiveGraph(
         inputSocket.signalType
       );
 
-      let options = compatible.options || [];
+      let options: any[] = compatible.options || [];
       if (options.length === 0 && candidateNodeDefs.length > 0) {
         const sDataType = String(inputSocket.dataType || inputSocket.signalType || 'ANY').toUpperCase();
         options = candidateNodeDefs
@@ -184,7 +184,7 @@ export function computePredictiveGraph(
         outputSocket.signalType
       );
 
-      let options = compatible.options || [];
+      let options: any[] = compatible.options || [];
       if (options.length === 0 && candidateNodeDefs.length > 0) {
         const sDataType = String(outputSocket.dataType || outputSocket.signalType || 'ANY').toUpperCase();
         options = candidateNodeDefs
