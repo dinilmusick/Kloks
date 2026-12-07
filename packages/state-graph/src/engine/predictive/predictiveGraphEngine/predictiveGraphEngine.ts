@@ -4,6 +4,8 @@ import { SpaceNode, NodeConnection } from '../../types/legacyTypes.js';
 import { getNodeSockets } from '../../core/nodeSocketRegistry.js';
 import { getCompatibleNodesForSocket } from '../../functions/socketCompatibilitySpawner.js';
 import { createNodeFromSpawnType } from '../../functions/spawnNodeFactory.js';
+import { ConnectionRuleStore } from '../../../rules/ConnectionRuleStore.js';
+import type { NodeDefinition } from '../../../domain/BaseNode.js';
 import { PredictiveGhostNode, PredictiveTrace, PredictiveSelectionResult } from '../types.js';
 
 const TRACE_COLORS: Record<string, string> = {
@@ -30,7 +32,8 @@ function resolveTraceColor(signalType: string): string {
 export function computePredictiveGraph(
   selectedNodes: SpaceNode[],
   connections: NodeConnection[],
-  scenarioIndex = 0
+  scenarioIndex = 0,
+  availableNodeTypes?: NodeDefinition[]
 ): PredictiveSelectionResult {
   const ghostNodes: PredictiveGhostNode[] = [];
   const traces: PredictiveTrace[] = [];
@@ -44,18 +47,44 @@ export function computePredictiveGraph(
   const outgoingConnectionCount = new Map<string, number>(); 
   const incomingConnectionCount = new Map<string, number>();
 
-  connections.forEach((c) => {
-    const fromSock = c.fromSocketId || c.fromPort || '';
-    const toSock = c.toSocketId || c.toPort || '';
-    const fromKey = `${c.fromNodeId}:${fromSock}`;
-    const toKey = `${c.toNodeId}:${toSock}`;
+  connections.forEach((c: any) => {
+    const fromNodeId = c.fromNodeId ?? c.source ?? '';
+    const toNodeId = c.toNodeId ?? c.target ?? '';
+    const fromSock = c.fromSocketId || c.fromPort || c.sourceSocket || '';
+    const toSock = c.toSocketId || c.toPort || c.targetSocket || '';
+    const fromKey = `${fromNodeId}:${fromSock}`;
+    const toKey = `${toNodeId}:${toSock}`;
     outgoingConnectionCount.set(fromKey, (outgoingConnectionCount.get(fromKey) || 0) + 1);
     incomingConnectionCount.set(toKey, (incomingConnectionCount.get(toKey) || 0) + 1);
   });
 
-  selectedNodes.forEach((parent) => {
+  const candidateNodeDefs = (availableNodeTypes && availableNodeTypes.length > 0)
+    ? availableNodeTypes
+    : ConnectionRuleStore.listNodeTypes();
+
+  selectedNodes.forEach((parent: any) => {
     const parentGhosts: PredictiveGhostNode[] = [];
-    const { inputs, outputs } = getNodeSockets(parent);
+    const registrySockets = getNodeSockets(parent);
+    const inputs = registrySockets.inputs?.length > 0
+      ? registrySockets.inputs
+      : (parent.inputs ?? []).map((s: any, idx: number) => ({
+          socketId: s.socketId ?? s.id,
+          socketIndex: idx,
+          label: s.label ?? s.id,
+          signalType: s.signalType ?? s.dataType ?? 'ANY',
+          dataType: s.dataType ?? 'ANY',
+          connectivity: s.connectivity ?? 'single',
+        }));
+    const outputs = registrySockets.outputs?.length > 0
+      ? registrySockets.outputs
+      : (parent.outputs ?? []).map((s: any, idx: number) => ({
+          socketId: s.socketId ?? s.id,
+          socketIndex: idx,
+          label: s.label ?? s.id,
+          signalType: s.signalType ?? s.dataType ?? 'ANY',
+          dataType: s.dataType ?? 'ANY',
+          connectivity: s.connectivity ?? 'single',
+        }));
 
     const leftGhostSpecs: Array<{
       socket: any;
@@ -92,12 +121,41 @@ export function computePredictiveGraph(
         inputSocket.signalType
       );
 
-      if (!compatible.options || compatible.options.length === 0) return;
+      let options: any[] = compatible.options || [];
+      if (options.length === 0 && candidateNodeDefs.length > 0) {
+        const sDataType = String(inputSocket.dataType || inputSocket.signalType || 'ANY').toUpperCase();
+        options = candidateNodeDefs
+          .filter((def) => def.type !== parent.type)
+          .flatMap((def) => {
+            const matchOut = (def.outputs || []).find((o: any) =>
+              ConnectionRuleStore.canConnect(
+                { handleCategory: 'DATA', dataType: String(o.dataType || 'ANY').toUpperCase(), direction: 'OUTPUT' },
+                { handleCategory: 'DATA', dataType: sDataType, direction: 'INPUT' }
+              )
+            );
+            if (!matchOut) return [];
+            return [{
+              id: `def-${def.type}-${matchOut.id}`,
+              category: def.category || 'node',
+              label: def.label || def.type,
+              description: def.description || '',
+              iconName: 'box',
+              colorHex: '#38bdf8',
+              badge: def.category || 'NODE',
+              matchingSocketId: matchOut.id,
+              matchingSocketIndex: 0,
+              spawnType: def.type,
+              definition: def,
+            }];
+          });
+      }
 
-      const totalCands = compatible.options.length;
+      if (options.length === 0) return;
+
+      const totalCands = options.length;
       for (let slot = 0; slot < countNeeded; slot++) {
         const candIndex = (Math.abs(scenarioIndex) + slot) % totalCands;
-        const candidate = compatible.options[candIndex];
+        const candidate = options[candIndex];
         leftGhostSpecs.push({
           socket: inputSocket,
           polarity: 'input',
@@ -126,12 +184,41 @@ export function computePredictiveGraph(
         outputSocket.signalType
       );
 
-      if (!compatible.options || compatible.options.length === 0) return;
+      let options: any[] = compatible.options || [];
+      if (options.length === 0 && candidateNodeDefs.length > 0) {
+        const sDataType = String(outputSocket.dataType || outputSocket.signalType || 'ANY').toUpperCase();
+        options = candidateNodeDefs
+          .filter((def) => def.type !== parent.type)
+          .flatMap((def) => {
+            const matchIn = (def.inputs || []).find((inp: any) =>
+              ConnectionRuleStore.canConnect(
+                { handleCategory: 'DATA', dataType: sDataType, direction: 'OUTPUT' },
+                { handleCategory: 'DATA', dataType: String(inp.dataType || 'ANY').toUpperCase(), direction: 'INPUT' }
+              )
+            );
+            if (!matchIn) return [];
+            return [{
+              id: `def-${def.type}-${matchIn.id}`,
+              category: def.category || 'node',
+              label: def.label || def.type,
+              description: def.description || '',
+              iconName: 'box',
+              colorHex: '#38bdf8',
+              badge: def.category || 'NODE',
+              matchingSocketId: matchIn.id,
+              matchingSocketIndex: 0,
+              spawnType: def.type,
+              definition: def,
+            }];
+          });
+      }
 
-      const totalCands = compatible.options.length;
+      if (options.length === 0) return;
+
+      const totalCands = options.length;
       for (let slot = 0; slot < countNeeded; slot++) {
         const candIndex = (Math.abs(scenarioIndex) + slot) % totalCands;
-        const candidate = compatible.options[candIndex];
+        const candidate = options[candIndex];
         rightGhostSpecs.push({
           socket: outputSocket,
           polarity: 'output',
@@ -144,16 +231,28 @@ export function computePredictiveGraph(
     });
 
     // 3. Compute spatial placement
-    const px = parent.position[0];
-    const pz = parent.position[2];
-    const verticalGap = 2.6; 
+    const rawPos: any = parent.position;
+    const is2DPos = !Array.isArray(rawPos);
+    const px = is2DPos ? Number(rawPos?.x ?? 0) : Number(rawPos[0] ?? 0);
+    const pz = is2DPos ? Number(rawPos?.y ?? 0) : Number(rawPos[2] ?? rawPos[1] ?? 0);
+    const horizontalGap = is2DPos ? 220 : 5.0;
+    const verticalGap = is2DPos ? 140 : 2.6;
 
     // Position Left
     const leftCount = leftGhostSpecs.length;
     leftGhostSpecs.forEach((spec, index) => {
       const zOffset = (index - (leftCount - 1) / 2) * verticalGap;
       const ghostId = `ghost-${parent.id}-in-${spec.socket.socketId}-${spec.slotIndex}`;
-      const worldPos: [number, number, number] = [px - 5.0, 0, pz + zOffset];
+      const worldPos: [number, number, number] = [px - horizontalGap, 0, pz + zOffset];
+      const def = spec.candidate.definition;
+      const proto = createNodeFromSpawnType(spec.candidate.spawnType, 999, 120, worldPos) || {
+        id: ghostId,
+        type: spec.candidate.spawnType,
+        label: spec.candidate.label,
+        position: is2DPos ? { x: worldPos[0], y: worldPos[2] } : worldPos,
+        inputs: (def?.inputs || []).map((i: any) => ({ id: i.id, label: i.label || i.name || i.id, type: 'input', dataType: i.dataType })),
+        outputs: (def?.outputs || []).map((o: any) => ({ id: o.id, label: o.label || o.name || o.id, type: 'output', dataType: o.dataType })),
+      };
 
       const ghost: PredictiveGhostNode = {
         id: ghostId,
@@ -176,7 +275,7 @@ export function computePredictiveGraph(
         slotIndex: spec.slotIndex,
         candidateIndex: spec.candIndex,
         totalCandidates: spec.totalCands,
-        prototypeNode: createNodeFromSpawnType(spec.candidate.spawnType, 999, 120, worldPos) || parent,
+        prototypeNode: proto as any,
       };
 
       parentGhosts.push(ghost);
@@ -200,7 +299,16 @@ export function computePredictiveGraph(
     rightGhostSpecs.forEach((spec, index) => {
       const zOffset = (index - (rightCount - 1) / 2) * verticalGap;
       const ghostId = `ghost-${parent.id}-out-${spec.socket.socketId}-${spec.slotIndex}`;
-      const worldPos: [number, number, number] = [px + 5.0, 0, pz + zOffset];
+      const worldPos: [number, number, number] = [px + horizontalGap, 0, pz + zOffset];
+      const def = spec.candidate.definition;
+      const proto = createNodeFromSpawnType(spec.candidate.spawnType, 999, 120, worldPos) || {
+        id: ghostId,
+        type: spec.candidate.spawnType,
+        label: spec.candidate.label,
+        position: is2DPos ? { x: worldPos[0], y: worldPos[2] } : worldPos,
+        inputs: (def?.inputs || []).map((i: any) => ({ id: i.id, label: i.label || i.name || i.id, type: 'input', dataType: i.dataType })),
+        outputs: (def?.outputs || []).map((o: any) => ({ id: o.id, label: o.label || o.name || o.id, type: 'output', dataType: o.dataType })),
+      };
 
       const ghost: PredictiveGhostNode = {
         id: ghostId,
@@ -223,7 +331,7 @@ export function computePredictiveGraph(
         slotIndex: spec.slotIndex,
         candidateIndex: spec.candIndex,
         totalCandidates: spec.totalCands,
-        prototypeNode: createNodeFromSpawnType(spec.candidate.spawnType, 999, 120, worldPos) || parent,
+        prototypeNode: proto as any,
       };
 
       parentGhosts.push(ghost);
