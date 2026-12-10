@@ -44,26 +44,25 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          sha256sum package.json pnpm-lock.yaml
+          sha256sum package.json bun.lock
 
       # setup-node v5 can cache pnpm immediately. Install it on PATH first.
-      - name: Set up pnpm
-        uses: pnpm/action-setup@v5
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
         with:
-          version: 10.33.0
+          bun-version: 1.2.15
 
       - name: Set up Node.js for npm Trusted Publishing
         uses: actions/setup-node@v5
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org/
-          cache: pnpm
 
       - name: Verify available build toolchain
         run: |
           node --version
           npm --version
-          pnpm --version
+          bun --version
 
       - name: Update npm CLI
         run: npm install --global npm@latest
@@ -72,19 +71,19 @@ jobs:
         run: node scripts/verify-npm-trusted-publishing.mjs
 
       - name: Install dependencies
-        run: pnpm install --frozen-lockfile
+        run: bun install --frozen-lockfile
 
       - name: Build
-        run: pnpm run build
+        run: bun run build
 
       - name: Verify package export targets and packed artifact
-        run: pnpm run verify:package-exports
+        run: bun run verify:package-exports
 
       - name: Typecheck
-        run: pnpm run typecheck
+        run: bun run typecheck
 
       - name: Test
-        run: pnpm run test
+        run: bun run test
 
       - name: Verify actual packed package in independent Node and Worker consumers
         run: node scripts/clean-room-boundary.mjs
