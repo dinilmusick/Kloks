@@ -353,7 +353,7 @@
     }
   },
   "scripts": {
-    "build": "bun --filter '*' build && node scripts/normalize-package-declarations.mjs",
+    "build": "bun --filter @kloks/contracts build && bun --filter @kloks/functions build && bun --filter @kloks/wasm-runtime build && bun --filter @kloks/state-graph build && bun --filter @kloks/services build && bun --filter @kloks/audio-midi build && bun --filter @kloks/backend build && bun --filter @kloks/orchestrations build && bun --filter @kloks/client build && bun --filter @kloks/aiko build && bun --filter @kloks/semantic-runtime build && node scripts/normalize-package-declarations.mjs",
     "postbuild": "node scripts/normalize-package-declarations.mjs",
     "prepublishOnly": "npm run postbuild",
     "test": "vitest run && bun run verify:npm-trusted-publishing",
