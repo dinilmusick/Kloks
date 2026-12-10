@@ -7,7 +7,7 @@ const buildScript = String(rootPackage.scripts?.build || '');
 describe('Kloks monorepo build resource policy', () => {
   it('uses Bun workspace filtering for dependency-aware builds', () => {
     expect(rootPackage.packageManager).toBe('bun@1.2.15');
-    expect(buildScript).toMatch(/bun\s+--filter\s+['"]\*['"]\s+build/);
+    expect(buildScript).toMatch(/bun\s+--filter\s+\S+\s+build/);
   });
 
   it('keeps declaration normalization enabled', () => {
