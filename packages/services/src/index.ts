@@ -9,12 +9,12 @@ import {
   createService,
   createServiceDefinition,
   createServiceProxy,
-  HttpProtocolAdapter,
   type IService,
   type ServiceDefinition,
   type EndpointDescriptor,
   type ProtocolAdapter,
 } from '@ultrst-armada/krnl';
+import { HttpProtocolAdapter } from '@ultrst-armada/krnl/node';
 
 // ══════════════════════════════════════════════════════════════════════════════
 // TYPES

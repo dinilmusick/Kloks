@@ -18,7 +18,7 @@ for (const forbidden of ["NPM_TOKEN", "NODE_AUTH_TOKEN", "_authToken", "secrets.
 for (const required of [
   'ref: ${{ github.sha }}',
   'test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"',
-  'pnpm install --frozen-lockfile',
+  'bun install --frozen-lockfile',
   'node scripts/clean-room-boundary.mjs',
   'npm pack --pack-destination',
   "steps.registry.outputs.exists == 'false'",
@@ -27,7 +27,7 @@ for (const required of [
 ]) {
   if (!workflow.includes(required)) throw new Error('Missing reproducible release gate: ' + required);
 }
-for (const forbidden of ['ref: main', 'pnpm install --no-frozen-lockfile', 'git push']) {
+for (const forbidden of ['ref: main', 'bun install --no-frozen-lockfile', 'git push']) {
   if (workflow.includes(forbidden)) throw new Error('Unsafe release flow: ' + forbidden);
 }
 console.log("npm Trusted Publishing workflow contract verified.");

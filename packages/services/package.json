@@ -20,7 +20,7 @@
     }
   },
   "scripts": {
-    "build": "tsup src/index.ts --format esm --dts --clean --external @kloks/state-graph --external @kloks/contracts --external ws",
+    "build": "tsup src/index.ts --format esm --dts --clean --external @kloks/state-graph --external @kloks/contracts --external ws --external cactus-needle/browser --external @huggingface/transformers",
     "typecheck": "tsc --noEmit",
     "clean": "rm -rf dist"
   },

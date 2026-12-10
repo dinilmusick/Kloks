@@ -24,15 +24,14 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          sha256sum package.json pnpm-lock.yaml
-      - uses: pnpm/action-setup@v4
+          sha256sum package.json bun.lock
+      - uses: oven-sh/setup-bun@v2
         with:
-          version: 10.33.0
+          bun-version: 1.2.15
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - run: bun install --frozen-lockfile
       - name: Install isolated Playwright host runtime
         run: |
           set -euo pipefail
@@ -45,26 +44,26 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p artifacts/diagnostics
-          pnpm build 2>&1 | tee artifacts/diagnostics/build.log
+          bun run build 2>&1 | tee artifacts/diagnostics/build.log
       - name: Enforce package architecture boundaries
         if: always()
-        run: pnpm boundary
+        run: bun run boundary
       - name: Verify clean-room package boundary
         if: always()
-        run: pnpm boundary:clean-room
+        run: bun run boundary:clean-room
       - name: Typecheck all packages
         if: always()
         run: |
           set -o pipefail
-          pnpm typecheck 2>&1 | tee artifacts/diagnostics/typecheck.log
+          bun run typecheck 2>&1 | tee artifacts/diagnostics/typecheck.log
       - name: Run unit and browser-inspection tests
         if: always()
         run: |
           set -o pipefail
-          pnpm test 2>&1 | tee artifacts/diagnostics/test.log
+          bun run test 2>&1 | tee artifacts/diagnostics/test.log
       - name: Verify emitted package exports and declarations
         if: success()
-        run: pnpm run verify:package-exports
+        run: bun run verify:package-exports
       - name: Inspect published package contents
         if: always()
         run: npm pack --dry-run
