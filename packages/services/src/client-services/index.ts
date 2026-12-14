@@ -16,6 +16,7 @@ export * from './authService/auth.ui.js';
 export * from './storageService/storage.ui.js';
 export * from './systemDb.ui.js';
 export * from './monacoIdeService.js';
+export * from './javascriptLintService.js';
 export * from './uiAuthoringService.js';
 export * from './srklAccountService.js';
 
