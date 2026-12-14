@@ -17,7 +17,9 @@ import type {
   MonacoSetImportAnalysisInput,
   MonacoSetValidationResultInput,
   MonacoSetWorkspaceContextInput,
+  MonacoValidationResult,
 } from '@kloks/contracts';
+import { lintJavaScriptCode, type JavaScriptLintOptions } from './javascriptLintService.js';
 
 let activeMonacoService: IService<MonacoState>;
 
@@ -235,6 +237,41 @@ function buildMonacoIdeServiceDefinition(getService: () => IService<MonacoState>
       id: 'MonacoIdeService.getLanguageConfiguration',
       name: 'getLanguageConfiguration',
       handler: async (input: { language: string }, ctx) => getService().getState().languageConfigurations[input.language] || null,
+    },
+    lintJavaScript: {
+      id: 'MonacoIdeService.lintJavaScript',
+      name: 'lintJavaScript',
+      handler: async (
+        input: { code: string; options?: JavaScriptLintOptions },
+        ctx
+      ): Promise<MonacoValidationResult> => lintJavaScriptCode(input.code, input.options),
+    },
+    validateDocument: {
+      id: 'MonacoIdeService.validateDocument',
+      name: 'validateDocument',
+      handler: async (
+        input: { sessionId: string; options?: JavaScriptLintOptions },
+        ctx
+      ): Promise<MonacoValidationResult> => {
+        const current = getService().getState().sessions[input.sessionId];
+        if (!current) throw new Error(`Unknown Monaco session: ${input.sessionId}`);
+        const lang = current.document.language.toLowerCase();
+        const validation: MonacoValidationResult =
+          lang === 'javascript' || lang === 'js'
+            ? lintJavaScriptCode(current.document.value, input.options)
+            : { valid: true, diagnostics: [], checkedAt: Date.now() };
+        const session: MonacoIdeSession = {
+          ...current,
+          validation,
+          document: { ...current.document, diagnostics: validation.diagnostics },
+          updatedAt: Date.now(),
+        };
+        getService().setState({
+          ...getService().getState(),
+          sessions: { ...getService().getState().sessions, [input.sessionId]: session },
+        });
+        return validation;
+      },
     },
   },
   });
