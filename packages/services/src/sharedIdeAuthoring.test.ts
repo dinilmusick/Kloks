@@ -8,6 +8,7 @@ describe('shared IDE and UI authoring services', () => {
       'createSession', 'updateDocument', 'setDiagnostics', 'setOptions', 'getSession', 'disposeSession',
       'setWorkspaceContext', 'setLanguageConfiguration', 'setCompletions', 'setValidationResult',
       'setImportAnalysis', 'analyzeImports', 'serializeSession', 'restoreSession', 'getLanguageConfiguration',
+      'lintJavaScript', 'validateDocument',
     ]);
   });
 
