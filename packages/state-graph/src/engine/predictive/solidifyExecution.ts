@@ -1,3 +1,4 @@
+import type { GraphEdge, GraphNode } from '../../types.js';
 import { SpaceNode, NodeConnection, ContainerNode, ArrangementNode } from '../types/legacyTypes.js';
 import { PredictiveGhostNode } from './types.js';
 import { createNodeFromSpawnType } from '../functions/spawnNodeFactory.js';
@@ -8,6 +9,13 @@ import { getNodeSockets } from '../core/nodeSocketRegistry.js';
 export interface MaterializeResult {
   updatedNodes: SpaceNode[];
   createdConnections: NodeConnection[];
+}
+
+export interface GraphPredictiveBatchResult {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  addedNodes: GraphNode[];
+  addedEdges: GraphEdge[];
 }
 
 let configuredSolidifySynthEngine: any = null;
@@ -36,12 +44,20 @@ export function materializePredictiveGhostBatch(
   const createdConnections: NodeConnection[] = [];
 
   ghosts.forEach((ghost, idx) => {
-    const newNode = createNodeFromSpawnType(
+    const spawned = createNodeFromSpawnType(
       ghost.spawnType,
       currentNodes.length + 1,
       bpm,
       ghost.worldPosition
     );
+    const newNode = spawned ?? (ghost.prototypeNode
+      ? ({
+          ...ghost.prototypeNode,
+          id: currentNodes.some((n) => n.id === ghost.prototypeNode.id)
+            ? `${ghost.prototypeNode.id}-${Date.now()}-${idx}`
+            : ghost.prototypeNode.id,
+        } as SpaceNode)
+      : null);
     if (!newNode) return;
 
     currentNodes = [...currentNodes, newNode];
@@ -126,5 +142,103 @@ export function materializePredictiveGhostBatch(
   return {
     updatedNodes: currentNodes,
     createdConnections,
+  };
+}
+
+/**
+ * Atomically materializes a batch of 2D predictive ghost nodes and their
+ * connecting edges against canonical GraphNode[] / GraphEdge[] arrays.
+ * Used by FrnlEditableNodeGraph "Solidify all" and "Solidify all for <node>".
+ */
+export function materializeGraphPredictiveBatch(
+  ghosts: ReadonlyArray<PredictiveGhostNode | Record<string, any>>,
+  existingNodes: ReadonlyArray<GraphNode>,
+  existingEdges: ReadonlyArray<GraphEdge>,
+  now: () => number = () => Date.now()
+): GraphPredictiveBatchResult {
+  if (!ghosts || ghosts.length === 0) {
+    return {
+      nodes: [...existingNodes],
+      edges: [...existingEdges],
+      addedNodes: [],
+      addedEdges: [],
+    };
+  }
+
+  const nextNodes: GraphNode[] = [...existingNodes];
+  const nextEdges: GraphEdge[] = [...existingEdges];
+  const addedNodes: GraphNode[] = [];
+  const addedEdges: GraphEdge[] = [];
+  const existingNodeIds = new Set<string>(existingNodes.map((n) => n.id));
+  const existingEdgeKeys = new Set<string>(
+    existingEdges.map((e) => `${e.source}:${e.sourceSocket}->${e.target}:${e.targetSocket}`)
+  );
+
+  const stamp = now();
+
+  ghosts.forEach((rawGhost, idx) => {
+    const ghost = rawGhost as any;
+    const proto = ghost?.prototypeNode as GraphNode | undefined;
+    if (!proto) return;
+
+    const rawId = typeof proto.id === 'string' && proto.id.trim().length > 0
+      ? proto.id
+      : `pred-node-${stamp}-${idx}`;
+    const nodeId = existingNodeIds.has(rawId)
+      ? `${rawId}-${stamp}-${idx}`
+      : rawId;
+
+    const worldPos = Array.isArray(ghost.worldPosition) ? ghost.worldPosition : undefined;
+    const position = proto.position
+      ? { x: Number(proto.position.x) || 0, y: Number(proto.position.y) || 0 }
+      : {
+          x: Number(worldPos?.[0] ?? 0),
+          y: Number(worldPos?.[2] ?? worldPos?.[1] ?? 0),
+        };
+
+    const materializedNode: GraphNode = {
+      ...proto,
+      id: nodeId,
+      position,
+    };
+
+    existingNodeIds.add(nodeId);
+    nextNodes.push(materializedNode);
+    addedNodes.push(materializedNode);
+
+    const parentNodeId = typeof ghost.parentNodeId === 'string' ? ghost.parentNodeId : undefined;
+    const parentSocketId = typeof ghost.parentSocketId === 'string' ? ghost.parentSocketId : undefined;
+    const matchingSocketId = typeof ghost.matchingSocketId === 'string' ? ghost.matchingSocketId : undefined;
+
+    if (parentNodeId && parentSocketId && matchingSocketId) {
+      const isGhostToParent = ghost.parentSocketPolarity === 'input';
+      const source = isGhostToParent ? nodeId : parentNodeId;
+      const sourceSocket = isGhostToParent ? matchingSocketId : parentSocketId;
+      const target = isGhostToParent ? parentNodeId : nodeId;
+      const targetSocket = isGhostToParent ? parentSocketId : matchingSocketId;
+      const edgeKey = `${source}:${sourceSocket}->${target}:${targetSocket}`;
+
+      if (!existingEdgeKeys.has(edgeKey)) {
+        const edge: GraphEdge = {
+          id: `edge-pred-${stamp}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+          source,
+          sourceSocket,
+          target,
+          targetSocket,
+          wireType: typeof ghost.parentSocketSignalType === 'string' ? ghost.parentSocketSignalType : undefined,
+          locked: true,
+        };
+        existingEdgeKeys.add(edgeKey);
+        nextEdges.push(edge);
+        addedEdges.push(edge);
+      }
+    }
+  });
+
+  return {
+    nodes: nextNodes,
+    edges: nextEdges,
+    addedNodes,
+    addedEdges,
   };
 }
