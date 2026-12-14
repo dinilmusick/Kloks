@@ -12,3 +12,4 @@ export * from './packages/wasm-runtime/dist/index.js';
 
 // Explicitly resolve ambiguous aggregate exports to their canonical owners.
 export { AudioMidiOrchestratorDefinition, krnlAudioMidiOrchestratorDefinition } from './packages/orchestrations/dist/index.js';
+export { lintJavaScriptCode } from './packages/services/dist/index.js';
