@@ -10,6 +10,7 @@
     "@kloks/backend",
     "@kloks/state-graph",
     "@kloks/contracts",
-    "@kloks/gravity"
+    "@kloks/gravity",
+    "@kloks/klev"
   ]
 }
