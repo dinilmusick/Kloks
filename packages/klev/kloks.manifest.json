@@ -9,34 +9,6 @@
       "version": "1.0.0",
       "package": "@kloks/klev",
       "export": "createKlevEngine"
-    },
-    {
-      "id": "klev-binary-adapter",
-      "name": "Klev Binary & Media Adapter",
-      "version": "1.0.0",
-      "package": "@kloks/klev",
-      "export": "createBinaryKlevAdapter"
-    },
-    {
-      "id": "klev-list-adapter",
-      "name": "Klev List & Collection Adapter",
-      "version": "1.0.0",
-      "package": "@kloks/klev",
-      "export": "createListKlevAdapter"
-    },
-    {
-      "id": "klev-text-adapter",
-      "name": "Klev Text Adapter",
-      "version": "1.0.0",
-      "package": "@kloks/klev",
-      "export": "createTextKlevAdapter"
-    },
-    {
-      "id": "klev-javascript-adapter",
-      "name": "Klev JavaScript AST Adapter",
-      "version": "1.0.0",
-      "package": "@kloks/klev",
-      "export": "createJavaScriptKlevAdapter"
     }
   ]
 }

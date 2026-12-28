@@ -125,7 +125,7 @@ async function findIdealSymmetricPositionAsync<TEntity>(
 }
 
 export async function runSymmetricAsync<TEntity, TOut, TMeta>(
-  adapterId: string,
+  entityType: string,
   totalLength: number,
   entity: TEntity,
   config: Extract<KlevNormalizedConfig, { mode: 'symmetric' }>,
@@ -138,14 +138,14 @@ export async function runSymmetricAsync<TEntity, TOut, TMeta>(
   const measurer = measurers[metricName];
   if (!measurer) {
     throw new Error(
-      `Klev Engine: unknown selector parameter metric "${metricName}" for adapter "${adapterId}".`,
+      `Klev Engine: unknown selector parameter metric "${metricName}" for entity "${entityType}".`,
     );
   }
 
   if (totalLength <= 0) {
     return {
       mode: 'symmetric',
-      adapterId,
+      entityType,
       fragments: [],
       totalLength: 0,
       totalMeasurements: { [metricName]: 0 },
@@ -157,7 +157,7 @@ export async function runSymmetricAsync<TEntity, TOut, TMeta>(
   if (config.fragmentCount === 1) {
     return {
       mode: 'symmetric',
-      adapterId,
+      entityType,
       fragments: [
         {
           index: 0,
@@ -339,7 +339,7 @@ export async function runSymmetricAsync<TEntity, TOut, TMeta>(
 
   return {
     mode: 'symmetric',
-    adapterId,
+    entityType,
     fragments,
     totalLength,
     totalMeasurements: { [metricName]: totalMetric },
@@ -348,7 +348,7 @@ export async function runSymmetricAsync<TEntity, TOut, TMeta>(
 }
 
 export async function runNonSymmetricAsync<TEntity, TOut, TMeta>(
-  adapterId: string,
+  entityType: string,
   totalLength: number,
   entity: TEntity,
   config: Extract<KlevNormalizedConfig, { mode: 'non_symmetric' }>,
@@ -365,7 +365,7 @@ export async function runNonSymmetricAsync<TEntity, TOut, TMeta>(
   for (const metric of allMetricNames) {
     if (!measurers[metric]) {
       throw new Error(
-        `Klev Engine: unknown selector parameter metric "${metric}" for adapter "${adapterId}".`,
+        `Klev Engine: unknown selector parameter metric "${metric}" for entity "${entityType}".`,
       );
     }
   }
@@ -373,7 +373,7 @@ export async function runNonSymmetricAsync<TEntity, TOut, TMeta>(
   if (totalLength <= 0) {
     return {
       mode: 'non_symmetric',
-      adapterId,
+      entityType,
       fragments: [],
       totalLength: 0,
       totalMeasurements: Object.fromEntries(allMetricNames.map((m) => [m, 0])),
@@ -585,7 +585,7 @@ export async function runNonSymmetricAsync<TEntity, TOut, TMeta>(
 
   return {
     mode: 'non_symmetric',
-    adapterId,
+    entityType,
     fragments,
     totalLength,
     totalMeasurements,

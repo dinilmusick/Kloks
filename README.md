@@ -41,52 +41,41 @@ const result = await gravity.execute(candidates, async (chosen) => {
 
 ### 2. Klev Engine (`@kloks/klev`)
 
-Klev is a **universal, entity-agnostic cleaving and partitioning engine** for anything that needs to be divided into discrete pieces — **binary blobs, MP3 audio, MP4/video files, large lists/datasets, text, AST source code, or any custom domain entity**. It composes four abstractions: the **entity**, one or more **selector parameters**, the **entity-specific `cleave` function** (sync or async via `cleaveAsync`, passable directly to `createKlevEngine` or overridden per call), and **cleave point selector rules** (preventing cuts mid-frame, mid-MP4-box, mid-keyframe, mid-group, mid-sentence, or mid-function once a cleave zone opens).
+Klev is a **pure, entity-agnostic cleaving and partitioning engine** with Zod schema validation. It ships no domain-specific adapters — instead, the caller supplies the entity-specific `getLength`, `cleave` function (sync or async via `cleaveAsync`), selector parameter `measurers`, optional `getCandidatePoints`, and `cleavePointRules`, while Klev provides the cutting structure:
 
-- **Symmetric mode** (`mode: 'symmetric'`): Splits an entity into `fragmentCount` pieces aiming for equal values of a selector parameter, snapping boundaries to safe cleave points.
-- **Non-symmetric mode** (`mode: 'non_symmetric'`): Measures one or more selector parameters progressively; once threshold(s) are reached, the **cleave zone** starts and cleave point rules choose the exact safe cut point (trailing fragments may be shorter).
+- **Symmetric mode** (`mode: 'symmetric'`): Divides an entity into `fragmentCount` pieces targeting equal values of a selector parameter, snapping cut positions to valid cleave points.
+- **Non-symmetric mode** (`mode: 'non_symmetric'`): Measures one or more selector parameters progressively; once threshold(s) are met, the **cleave zone** opens and `cleavePointRules` determine the exact safe cut point (trailing fragments may be shorter).
   - **Multi-parameter submodes**: `'any'` (cleave zone opens when *any* parameter hits threshold) and `'all'` (cleave zone opens only when *all* parameters hit threshold).
-  - **Procedural transitions**: Dynamic `transitions` hooks that mutate the active submode, thresholds, or cleave point rules mid-run when a parameter or fragment milestone triggers.
-- **User-Defined `cleave` Function (First-Class)**: Pass `{ getLength, cleave, measurers, getCandidatePoints?, cleavePointRules? }` directly to `createKlevEngine(...)` without adapter boilerplate, override `cleave` per call, or use `engine.cleaveAsync(...)` for async cutters (e.g. `ffmpeg`, WebCodecs, or remote byte-range streams).
-- **Built-in Runtime-Neutral Adapters**:
-  - `createBinaryKlevAdapter({ format?, markers?, alignmentBytes?, cleave? })` — binary blobs, MP3 audio (`findMp3FrameBoundaries`, `binaryFrameBoundaryRule`), MP4/MOV/fMP4 containers (`findIsoBmffBoxBoundaries`, `binaryBoxBoundaryRule`), H.264/H.265 NAL/keyframe streams (`findByteSequenceBoundaries`, `binaryKeyframeRule`), and aligned PCM/sector buffers (`binaryAlignedRule`) with `byteLength`, `kilobytes`, `megabytes`, and `markerCount`.
-  - `createListKlevAdapter({ itemWeight?, getGroupKey?, cleave? })` — big lists, datasets, and queues with O(1) prefix-sum `totalWeight`, `itemCount`, `groupCount`, plus `listGroupBoundaryRule`, `listPredicateBoundaryRule`, and `listBatchMultipleRule`.
-  - `createTextKlevAdapter()` — `wordCount`, `charCount`, `lineCount`, `sentenceCount`, `estimatedTokens` + `textPeriodRule`, `textSentenceRule`, `textParagraphRule`, `textLineRule`, `textWordRule`.
-  - `createJavaScriptKlevAdapter({ parser? })` — `astComplexity`, `statementCount`, `declarationCount`, `lineCount`, `charCount` + `jsTopLevelDeclarationRule`, `jsImportGroupBoundaryRule`, `jsStatementBoundaryRule`, `jsBlockSafeRule` (accepts any Acorn-compatible ESTree `parser`).
+  - **Procedural transitions**: Dynamic `transitions` hooks that update the active submode, selector parameters, or cleave point rules mid-run when a condition triggers.
+- **Sync & Async User-Defined `cleave`**: Define `cleave(entity, start, end)` directly in `createKlevEngine(...)`, override it per call, or use `engine.cleaveAsync(...)` when cleaving or measuring involves async operations.
 
 ```ts
-import {
-  createKlevEngine,
-  createBinaryKlevAdapter,
-  binaryFrameBoundaryRule,
-} from '@ultrst-armada/kloks/klev';
+import { createKlevEngine } from '@ultrst-armada/kloks/klev';
 
-// Example 1: Cleave an MP3 binary buffer strictly at MPEG audio frame boundaries
-const mp3Klev = createKlevEngine({
-  adapter: createBinaryKlevAdapter({ format: 'mp3' }),
-  cleavePointRules: [binaryFrameBoundaryRule],
-});
-const { fragments: audioChunks } = mp3Klev.cleave(mp3Bytes, {
-  mode: 'non_symmetric',
-  selectorParams: [{ id: 'size', metric: 'kilobytes', threshold: 256 }],
-});
-
-// Example 2: Pass your own entity-specific sync/async cleave function directly
-const videoKlev = createKlevEngine({
+const klev = createKlevEngine({
   entityType: 'video:timeline',
   getLength: (video) => video.durationSec,
   cleave: (video, startSec, endSec) => ({ id: video.id, startSec, endSec }),
   getCandidatePoints: (video) =>
     video.keyframesSec.map((sec) => ({ position: sec, tags: ['keyframe'] })),
-  measurers: { durationSec: (_v, start, end) => end - start },
+  measurers: {
+    durationSec: (_video, start, end) => end - start,
+  },
   cleavePointRules: [
-    { id: 'video:keyframe', test: ({ candidate }) => candidate.tags.includes('keyframe') },
+    { id: 'keyframe-only', test: ({ candidate }) => candidate.tags.includes('keyframe') },
   ],
 });
-const { fragments: clips } = await videoKlev.cleaveAsync(
+
+const { fragments } = klev.cleave(videoMeta, {
+  mode: 'non_symmetric',
+  selectorParams: [{ id: 'dur', metric: 'durationSec', threshold: 30 }],
+});
+
+// Or run asynchronously with a per-call cleave override
+const { fragments: clips } = await klev.cleaveAsync(
   videoMeta,
   { mode: 'non_symmetric', selectorParams: [{ id: 'dur', metric: 'durationSec', threshold: 30 }] },
-  { cleave: async (v, start, end) => cutWithFfmpeg(v.path, start, end) },
+  { cleave: async (v, start, end) => cutExternalMedia(v.path, start, end) },
 );
 ```
 

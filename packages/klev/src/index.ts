@@ -1,5 +1,17 @@
+/**
+ * @kloks/klev — Kloks Klev Engine
+ *
+ * Pure, entity-agnostic cleaving and partitioning engine.
+ * The caller provides the entity-specific `getLength`, `cleave` function,
+ * selector parameter `measurers`, optional candidate points, and
+ * `cleavePointRules`; Klev orchestrates Zod-validated `symmetric`,
+ * `non_symmetric` (`any` / `all`), and procedural cutting modes.
+ */
+
 export {
+  KlevCandidatePointSchema,
   KlevConfigSchema,
+  KlevEngineOptionsSchema,
   KlevModeSchema,
   KlevMultiParamSubmodeSchema,
   KlevNonSymmetricConfigSchema,
@@ -8,8 +20,7 @@ export {
   KlevThresholdOperatorSchema,
   KlevZoneFallbackPolicySchema,
   validateKlevConfig,
-  type KlevAdapter,
-  type KlevAdapterEngineOptions,
+  validateKlevEngineOptions,
   type KlevAsyncCandidatePointsProvider,
   type KlevAsyncCleaveOperation,
   type KlevAsyncCleavePointRule,
@@ -20,7 +31,6 @@ export {
   type KlevCleavePointRule,
   type KlevCleaveRuleContext,
   type KlevConfig,
-  type KlevDirectEngineOptions,
   type KlevEngineOptions,
   type KlevFragment,
   type KlevMetricMeasurer,
@@ -43,54 +53,3 @@ export {
 } from './schemas.js';
 
 export { createKlevEngine, type KlevEngine } from './engine.js';
-
-export {
-  binaryAlignedRule,
-  binaryBoxBoundaryRule,
-  binaryFrameBoundaryRule,
-  binaryKeyframeRule,
-  binaryMarkerRule,
-  createBinaryKlevAdapter,
-  findByteSequenceBoundaries,
-  findIsoBmffBoxBoundaries,
-  findMp3FrameBoundaries,
-  type KlevBinaryAdapterOptions,
-  type KlevBinaryCandidateMetadata,
-  type KlevBinaryFormat,
-  type KlevBinaryMarkerSpec,
-} from './adapters/binary.js';
-
-export {
-  createListKlevAdapter,
-  listBatchMultipleRule,
-  listGroupBoundaryRule,
-  listPredicateBoundaryRule,
-  type KlevListAdapterOptions,
-  type KlevListCandidateMetadata,
-} from './adapters/list.js';
-
-export {
-  createTextKlevAdapter,
-  createTextRegexCleaveRule,
-  discoverTextCandidatePoints,
-  textLineRule,
-  textParagraphRule,
-  textPeriodRule,
-  textSentenceRule,
-  textWordRule,
-  type KlevTextAdapterOptions,
-  type KlevTextCandidateMetadata,
-} from './adapters/text.js';
-
-export {
-  createJavaScriptKlevAdapter,
-  jsBlockSafeRule,
-  jsImportGroupBoundaryRule,
-  jsStatementBoundaryRule,
-  jsTopLevelDeclarationRule,
-  type KlevEstreeNode,
-  type KlevEstreeParser,
-  type KlevEstreeProgram,
-  type KlevJavaScriptAdapterOptions,
-  type KlevJavaScriptCandidateMetadata,
-} from './adapters/javascript.js';
