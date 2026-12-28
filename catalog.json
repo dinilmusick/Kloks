@@ -9,6 +9,8 @@
     "@kloks/audio-midi",
     "@kloks/backend",
     "@kloks/state-graph",
-    "@kloks/contracts"
+    "@kloks/contracts",
+    "@kloks/gravity",
+    "@kloks/klev"
   ]
 }

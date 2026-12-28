@@ -149,6 +149,18 @@
         "@ultrst-armada/krnl",
       ],
     },
+    "packages/gravity": {
+      "name": "@kloks/gravity",
+      "dependencies": {
+        "zod": "^3.24.1",
+      },
+    },
+    "packages/klev": {
+      "name": "@kloks/klev",
+      "dependencies": {
+        "zod": "^3.24.1",
+      },
+    },
     "packages/orchestrations": {
       "name": "@kloks/orchestrations",
       "version": "1.0.0",

@@ -2,6 +2,76 @@
 
 Kloks stands for KrnlTS BLOcKS. It is the reusable library layer for services built on KrnlTS, including service definitions, functionalities, functionality orchestrations, and concept libraries. These assets make assembling KrnlTS services similar to building with modular blocks.
 
+## Core Bread-and-Butter Engines (For AI Agents & Applications)
+
+Kloks ships two foundational, runtime-neutral engines that solve the two most prevalent architectural problems across almost every coding project: **scoring & routing decisions** and **semantic entity splitting**. AI agents building with Kloks should reach for these two engines by default instead of hand-rolling ad-hoc scorers, routers, or chunkers.
+
+| Engine | Package / Subpath | Use When |
+| --- | --- | --- |
+| **Gravity Engine** | `@kloks/gravity` / `@ultrst-armada/kloks/gravity` | Scoring candidates against weighted criteria (`Magni`), admitting candidates past a cutoff threshold, and routing/executing with fallback strategies (`YangZ`) — e.g., provider selection, model/worker routing, ranking, load balancing, or resilient failover. |
+| **Klev Engine** | `@kloks/klev` / `@ultrst-armada/kloks/klev` | Dividing any entity (text, source code, arrays, logs, structured payloads) into discrete pieces without breaking semantics — e.g., prompt/RAG chunking, AST-aware code splitting by processing weight, balanced batch partitioning, or procedural multi-parameter cleaving. |
+
+### 1. Gravity Engine (`@kloks/gravity`)
+
+Gravity combines two cleanly separated, Zod-validated sub-engines behind `createGravityEngine()`:
+
+- **Magni Scorer Engine** (`createMagniScorer`): Evaluates structured objects against a typed `MagniDefinition` using `0..1` field `weight` multipliers (enum lookup maps, continuous `0..1` numeric ranges, and boolean scores) plus optional `epsilon` flooring or `softmax` normalization.
+- **YangZ Router Engine** (`createYangZRouter`): Receives only candidates that pass the Magni cutoff threshold (`above` or `below`), then selects and executes using `highest_score`, `lowest_score`, `probability_proportional`, `probability_inverse`, or `round_robin` (strictly across admitted candidates) with configurable fallback (`none`, `retry_exponential_decay`, `retry_next_ranked`, or `retry_reroute`).
+
+```ts
+import { createGravityEngine } from '@ultrst-armada/kloks/gravity';
+
+const gravity = createGravityEngine({
+  magniDefinition: {
+    headroom: { type: 'number', weight: 0.7 },
+    healthy: { type: 'boolean', weight: 1.0 },
+  },
+  defaultCutoff: { mode: 'above', threshold: 0.5 },
+  yangzOptions: {
+    mode: 'highest_score',
+    normalization: { strategy: 'softmax' },
+    fallback: { behaviour: 'retry_next_ranked', maxAttempts: 3 },
+  },
+});
+
+const result = await gravity.execute(candidates, async (chosen) => {
+  return runJob(chosen);
+});
+```
+
+### 2. Klev Engine (`@kloks/klev`)
+
+Klev divides any entity into discrete fragments using four composable concepts: the **entity**, one or more **selector parameters** (measured by dedicated domain tools), the **cleave operation** (entity-specific splitter), and **cleave point selector rules** (which prevent cutting mid-sentence, mid-function, or mid-logic once a cleave zone opens).
+
+- **Symmetric mode** (`mode: 'symmetric'`): Splits an entity into `fragmentCount` pieces aiming for equal values of a selector parameter, snapping boundaries to safe cleave points.
+- **Non-symmetric mode** (`mode: 'non_symmetric'`): Measures one or more selector parameters progressively; once threshold(s) are reached, the **cleave zone** starts and cleave point rules choose the exact safe cut point (trailing fragments may be shorter).
+  - **Multi-parameter submodes**: `'any'` (cleave zone opens when *any* parameter hits threshold) and `'all'` (cleave zone opens only when *all* parameters hit threshold).
+  - **Procedural transitions**: Dynamic `transitions` hooks that mutate the active submode, thresholds, or cleave point rules mid-run when a parameter or fragment milestone triggers.
+- **Built-in Adapters**:
+  - `createTextKlevAdapter()` — `wordCount`, `charCount`, `lineCount`, `sentenceCount`, `estimatedTokens` + `textPeriodRule`, `textSentenceRule`, `textParagraphRule`, `textLineRule`, `textWordRule`.
+  - `createJavaScriptKlevAdapter({ parser? })` — `astComplexity` (processing weight estimate), `statementCount`, `declarationCount`, `lineCount`, `charCount` + `jsTopLevelDeclarationRule`, `jsImportGroupBoundaryRule`, `jsStatementBoundaryRule`, `jsBlockSafeRule`. Accepts any Acorn-compatible ESTree `parser` (e.g. `acorn.parse`) and includes a zero-dependency structural fallback.
+  - Custom entities — implement `KlevAdapter<TEntity, TFragment>` to cleave any data structure.
+
+```ts
+import {
+  createKlevEngine,
+  createTextKlevAdapter,
+  textPeriodRule,
+} from '@ultrst-armada/kloks/klev';
+
+const klev = createKlevEngine({
+  adapter: createTextKlevAdapter(),
+  cleavePointRules: [textPeriodRule],
+});
+
+// Opens a cleave zone at 150 words, then waits for a period (.) before cutting
+const { fragments } = klev.cleave(documentText, {
+  mode: 'non_symmetric',
+  submode: 'any',
+  selectorParams: [{ id: 'words', metric: 'wordCount', threshold: 150 }],
+});
+```
+
 
 <!-- Canonical auth dependency baseline: GutTS 1.4.3 -->
 

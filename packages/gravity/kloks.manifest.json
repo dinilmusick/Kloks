@@ -1,0 +1,28 @@
+{
+  "$schema": "https://skipo.dev/schemas/kloks-manifest.v1.json",
+  "package": "@kloks/gravity",
+  "version": "1.0.0",
+  "exports": [
+    {
+      "id": "gravity-engine",
+      "name": "Gravity Engine",
+      "version": "1.0.0",
+      "package": "@kloks/gravity",
+      "export": "createGravityEngine"
+    },
+    {
+      "id": "magni-scorer-engine",
+      "name": "Magni Scorer Engine",
+      "version": "1.0.0",
+      "package": "@kloks/gravity",
+      "export": "createMagniScorer"
+    },
+    {
+      "id": "yangz-router-engine",
+      "name": "YangZ Router Engine",
+      "version": "1.0.0",
+      "package": "@kloks/gravity",
+      "export": "createYangZRouter"
+    }
+  ]
+}

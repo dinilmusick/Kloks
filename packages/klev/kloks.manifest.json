@@ -1,0 +1,28 @@
+{
+  "$schema": "https://skipo.dev/schemas/kloks-manifest.v1.json",
+  "package": "@kloks/klev",
+  "version": "1.0.0",
+  "exports": [
+    {
+      "id": "klev-engine",
+      "name": "Klev Engine",
+      "version": "1.0.0",
+      "package": "@kloks/klev",
+      "export": "createKlevEngine"
+    },
+    {
+      "id": "klev-text-adapter",
+      "name": "Klev Text Adapter",
+      "version": "1.0.0",
+      "package": "@kloks/klev",
+      "export": "createTextKlevAdapter"
+    },
+    {
+      "id": "klev-javascript-adapter",
+      "name": "Klev JavaScript AST Adapter",
+      "version": "1.0.0",
+      "package": "@kloks/klev",
+      "export": "createJavaScriptKlevAdapter"
+    }
+  ]
+}
