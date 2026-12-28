@@ -1,7 +1,7 @@
 {
   "name": "@kloks/gravity",
   "version": "1.0.0",
-  "description": "Kloks Gravity Engine — Standalone Magni Scorer Engine, YangZ Router Engine, and provider-independent routing core (gravity.v1)",
+  "description": "Kloks Gravity Engine — Unified Magni Scorer Engine and YangZ Router Engine",
   "type": "module",
   "private": false,
   "publishConfig": {
