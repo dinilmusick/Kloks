@@ -81,7 +81,6 @@ export interface YangZScoredItem<TPayload = unknown> {
   id: string;
   score: number;
   payload?: TPayload;
-  [key: string]: unknown;
 }
 
 export interface YangZProbabilityEntry<TItem extends YangZScoredItem = YangZScoredItem> {
