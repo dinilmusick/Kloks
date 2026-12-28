@@ -131,7 +131,7 @@ export type {
   RoutingStatus,
   SoftConstraint,
   DeclarativeRuleOp,
-  ValidationResult,
+  ValidationResult as GravityValidationResult,
   ResourceHealthSnapshot,
   QuotaMetricSnapshot,
   ConcurrencyQuotaSnapshot,
