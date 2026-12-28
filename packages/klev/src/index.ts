@@ -9,10 +9,18 @@ export {
   KlevZoneFallbackPolicySchema,
   validateKlevConfig,
   type KlevAdapter,
+  type KlevAdapterEngineOptions,
+  type KlevAsyncCandidatePointsProvider,
+  type KlevAsyncCleaveOperation,
+  type KlevAsyncCleavePointRule,
+  type KlevAsyncMetricMeasurer,
+  type KlevAsyncRunOptions,
   type KlevCandidatePoint,
+  type KlevCleaveOperation,
   type KlevCleavePointRule,
   type KlevCleaveRuleContext,
   type KlevConfig,
+  type KlevDirectEngineOptions,
   type KlevEngineOptions,
   type KlevFragment,
   type KlevMetricMeasurer,
@@ -35,6 +43,31 @@ export {
 } from './schemas.js';
 
 export { createKlevEngine, type KlevEngine } from './engine.js';
+
+export {
+  binaryAlignedRule,
+  binaryBoxBoundaryRule,
+  binaryFrameBoundaryRule,
+  binaryKeyframeRule,
+  binaryMarkerRule,
+  createBinaryKlevAdapter,
+  findByteSequenceBoundaries,
+  findIsoBmffBoxBoundaries,
+  findMp3FrameBoundaries,
+  type KlevBinaryAdapterOptions,
+  type KlevBinaryCandidateMetadata,
+  type KlevBinaryFormat,
+  type KlevBinaryMarkerSpec,
+} from './adapters/binary.js';
+
+export {
+  createListKlevAdapter,
+  listBatchMultipleRule,
+  listGroupBoundaryRule,
+  listPredicateBoundaryRule,
+  type KlevListAdapterOptions,
+  type KlevListCandidateMetadata,
+} from './adapters/list.js';
 
 export {
   createTextKlevAdapter,
