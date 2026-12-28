@@ -6,7 +6,7 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "description": "Kloks \u2014 Public Backend, State-Graph, Audio/MIDI & Service Package Library built on KrnlTS (@kloks/*)",
+  "description": "Kloks — Public Backend, State-Graph, Audio/MIDI & Service Package Library built on KrnlTS (@kloks/*)",
   "type": "module",
   "main": "./index.js",
   "module": "./index.js",
@@ -111,6 +111,11 @@
       "types": "./packages/contracts/dist/index.d.ts",
       "import": "./packages/contracts/dist/index.js",
       "default": "./packages/contracts/dist/index.js"
+    },
+    "./gravity": {
+      "types": "./packages/gravity/dist/index.d.ts",
+      "import": "./packages/gravity/dist/index.js",
+      "default": "./packages/gravity/dist/index.js"
     },
     "./client": {
       "types": "./packages/client/dist/index.d.ts",
@@ -353,7 +358,7 @@
     }
   },
   "scripts": {
-    "build": "bun --filter @kloks/contracts build && bun --filter @kloks/functions build && bun --filter @kloks/wasm-runtime build && bun --filter @kloks/state-graph build && bun --filter @kloks/services build && bun --filter @kloks/audio-midi build && bun --filter @kloks/backend build && bun --filter @kloks/orchestrations build && bun --filter @kloks/client build && bun --filter @kloks/aiko build && bun --filter @ultrst-armada/kloks-semantic-runtime build && node scripts/normalize-package-declarations.mjs",
+    "build": "bun --filter @kloks/gravity build && bun --filter @kloks/contracts build && bun --filter @kloks/functions build && bun --filter @kloks/wasm-runtime build && bun --filter @kloks/state-graph build && bun --filter @kloks/services build && bun --filter @kloks/audio-midi build && bun --filter @kloks/backend build && bun --filter @kloks/orchestrations build && bun --filter @kloks/client build && bun --filter @kloks/aiko build && bun --filter @ultrst-armada/kloks-semantic-runtime build && node scripts/normalize-package-declarations.mjs",
     "postbuild": "node scripts/normalize-package-declarations.mjs",
     "prepublishOnly": "npm run postbuild",
     "test": "vitest run && bun run verify:npm-trusted-publishing",
