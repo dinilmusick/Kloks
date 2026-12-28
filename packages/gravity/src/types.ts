@@ -3,7 +3,26 @@
  *
  * Provider-independent routing types across five resource domains:
  *   compute | ai_inference | intelligence | hosting | storage
+ * plus integrated Magni Scorer Engine and YangZ Router Engine types.
  */
+
+import type {
+  MagniCandidateInput,
+  MagniCutoffConfig,
+  MagniDefinitionInput,
+  MagniScoreBatchResult,
+  MagniScoredItem,
+  MagniScorer,
+} from './magni.js';
+import type {
+  YangZExecuteOverrides,
+  YangZExecuteResult,
+  YangZExecutor,
+  YangZRouter,
+  YangZRouterConfigInput,
+  YangZRouterOptions,
+  YangZSelectionResult,
+} from './yangz.js';
 
 export type GravityDomain =
   | 'compute'
@@ -635,6 +654,38 @@ export interface RouteOptions {
   bypassCache?: boolean;
 }
 
+export interface GravityScoreAndRouteOptions {
+  scorer?: MagniScorer;
+  definition?: MagniDefinitionInput;
+  cutoff?: MagniCutoffConfig | null;
+  routerOptions?: YangZRouterConfigInput;
+}
+
+export interface GravityScoreAndRouteResult<TPayload = Record<string, unknown>> {
+  scoring: MagniScoreBatchResult<TPayload>;
+  routing: YangZSelectionResult<MagniScoredItem<TPayload>>;
+  selected: MagniScoredItem<TPayload> | null;
+}
+
+export interface GravityScoreAndExecuteOptions<TPayload = Record<string, unknown>> {
+  scorer?: MagniScorer;
+  definition?: MagniDefinitionInput;
+  cutoff?: MagniCutoffConfig | null;
+  routerOptions?: YangZExecuteOverrides<MagniScoredItem<TPayload>>;
+}
+
+export interface GravityScoreAndExecuteResult<
+  TPayload = Record<string, unknown>,
+  TResult = unknown,
+> {
+  scoring: MagniScoreBatchResult<TPayload>;
+  execution: YangZExecuteResult<MagniScoredItem<TPayload>, TResult>;
+  ok: boolean;
+  selected: MagniScoredItem<TPayload> | null;
+  result: TResult | null;
+  error: string | null;
+}
+
 export interface GravityEngineOptions {
   clock?: () => number;
   sources?: ResourceSource[];
@@ -647,6 +698,10 @@ export interface GravityEngineOptions {
   healthTrackerOptions?: HealthTrackerOptions;
   globalHardExclusions?: HardExclusionPolicy;
   defaultFallbackPolicy?: FallbackPolicy;
+  magni?: MagniScorer;
+  magniDefinition?: MagniDefinitionInput;
+  yangz?: YangZRouter;
+  yangzOptions?: YangZRouterOptions;
 }
 
 export interface GravityEngine {
@@ -654,10 +709,21 @@ export interface GravityEngine {
   readonly discovery: ResourceDiscoveryRegistry;
   readonly profiles: ProfileRegistry;
   readonly healthTracker: HealthTracker;
+  readonly magni: MagniScorer | null;
+  readonly yangz: YangZRouter;
   route(request: RouteRequest, options?: RouteOptions): Promise<RouteDecision>;
   executeWithFallback<TResult = unknown>(
     request: RouteRequest,
     executor: GravityExecutor<TResult>,
     options?: RouteOptions,
   ): Promise<ExecuteWithFallbackResult<TResult>>;
+  scoreAndRoute<TPayload = Record<string, unknown>>(
+    candidates: ReadonlyArray<MagniCandidateInput<TPayload>>,
+    options?: GravityScoreAndRouteOptions,
+  ): GravityScoreAndRouteResult<TPayload>;
+  scoreAndExecute<TPayload = Record<string, unknown>, TResult = unknown>(
+    candidates: ReadonlyArray<MagniCandidateInput<TPayload>>,
+    executor: YangZExecutor<MagniScoredItem<TPayload>, TResult>,
+    options?: GravityScoreAndExecuteOptions<TPayload>,
+  ): Promise<GravityScoreAndExecuteResult<TPayload, TResult>>;
 }
