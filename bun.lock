@@ -149,6 +149,9 @@
         "@ultrst-armada/krnl",
       ],
     },
+    "packages/gravity": {
+      "name": "@kloks/gravity",
+    },
     "packages/orchestrations": {
       "name": "@kloks/orchestrations",
       "version": "1.0.0",
