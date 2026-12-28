@@ -1,7 +1,7 @@
 {
   "name": "@kloks/klev",
   "version": "1.0.0",
-  "description": "Kloks Klev Engine — Semantic Entity Cleaving Engine with Symmetric, Non-Symmetric, Multi-Parameter, and Procedural Cutting Modes",
+  "description": "Kloks Klev Engine — Entity-Agnostic Cleaving and Partitioning Engine with Symmetric, Non-Symmetric, Multi-Parameter, and Procedural Cutting Modes",
   "type": "module",
   "private": false,
   "publishConfig": {
