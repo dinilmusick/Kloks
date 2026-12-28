@@ -42,19 +42,14 @@ export const MagniEnumFieldSchema = z.object({
   defaultScore: NormalizedScoreSchema.optional(),
 });
 
-export const MagniNumberFieldSchema = z
-  .object({
-    type: z.literal('number'),
-    min: z.number().finite().default(0),
-    max: z.number().finite().default(1),
-    weight: MagniWeightSchema,
-    clamp: z.boolean().default(false),
-    defaultScore: NormalizedScoreSchema.optional(),
-  })
-  .refine((field) => field.max > field.min, {
-    message: 'number field max must be strictly greater than min',
-    path: ['max'],
-  });
+export const MagniNumberFieldSchema = z.object({
+  type: z.literal('number'),
+  min: z.number().finite().default(0),
+  max: z.number().finite().default(1),
+  weight: MagniWeightSchema,
+  clamp: z.boolean().default(false),
+  defaultScore: NormalizedScoreSchema.optional(),
+});
 
 export const MagniBooleanFieldSchema = z.object({
   type: z.literal('boolean'),
@@ -64,11 +59,16 @@ export const MagniBooleanFieldSchema = z.object({
   defaultScore: NormalizedScoreSchema.optional(),
 });
 
-export const MagniFieldSchema = z.discriminatedUnion('type', [
-  MagniEnumFieldSchema,
-  MagniNumberFieldSchema,
-  MagniBooleanFieldSchema,
-]);
+export const MagniFieldSchema = z
+  .discriminatedUnion('type', [
+    MagniEnumFieldSchema,
+    MagniNumberFieldSchema,
+    MagniBooleanFieldSchema,
+  ])
+  .refine((field) => field.type !== 'number' || field.max > field.min, {
+    message: 'number field max must be strictly greater than min',
+    path: ['max'],
+  });
 
 export const MagniDefinitionSchema = z
   .record(z.string().min(1), MagniFieldSchema)
