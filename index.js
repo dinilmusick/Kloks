@@ -6,6 +6,7 @@ export * from './packages/backend/dist/index.js';
 export * from './packages/orchestrations/dist/index.js';
 export * from './packages/contracts/dist/index.js';
 export * from './packages/gravity/dist/index.js';
+export * from './packages/klev/dist/index.js';
 export * from './packages/aiko/dist/index.js';
 export * from './packages/semantic-runtime/dist/index.js';
 
