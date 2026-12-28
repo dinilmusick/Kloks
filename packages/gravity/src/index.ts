@@ -54,6 +54,75 @@ export { BUILTIN_ROUTING_PROFILES, createProfileRegistry } from './profiles.js';
 
 export { createGravityEngine } from './engine.js';
 
+export {
+  MAGNI_FIELD_TYPES,
+  MAGNI_CUTOFF_MODES,
+  MagniWeightSchema,
+  MagniEnumFieldSchema,
+  MagniNumberFieldSchema,
+  MagniBooleanFieldSchema,
+  MagniFieldSchema,
+  MagniDefinitionSchema,
+  MagniCutoffModeSchema,
+  MagniCutoffSchema,
+  buildMagniCandidateSchema,
+  filterMagniScoredItems,
+  createMagniScorer,
+} from './magni.js';
+
+export type {
+  MagniEnumField,
+  MagniNumberField,
+  MagniBooleanField,
+  MagniFieldDefinition,
+  MagniFieldInput,
+  MagniDefinition,
+  MagniDefinitionInput,
+  MagniCutoffMode,
+  MagniCutoffConfig,
+  NormalizedMagniCutoffConfig,
+  MagniFieldScore,
+  MagniCandidateInput,
+  MagniScoredItem,
+  MagniScoreBatchResult,
+  MagniValidationResult,
+  MagniScorer,
+} from './magni.js';
+
+export {
+  YANGZ_ROUTING_MODES,
+  YANGZ_NORMALIZATION_STRATEGIES,
+  YANGZ_FALLBACK_BEHAVIOURS,
+  YangZRoutingModeSchema,
+  YangZNormalizationSchema,
+  YangZFallbackBehaviourSchema,
+  YangZFallbackConfigSchema,
+  YangZRouterConfigSchema,
+  computeYangZProbabilities,
+  createYangZRouter,
+} from './yangz.js';
+
+export type {
+  YangZRoutingMode,
+  YangZNormalizationConfig,
+  NormalizedYangZNormalizationConfig,
+  YangZFallbackBehaviour,
+  YangZFallbackConfig,
+  NormalizedYangZFallbackConfig,
+  YangZRouterConfigInput,
+  NormalizedYangZRouterConfig,
+  YangZScoredItem,
+  YangZProbabilityEntry,
+  YangZSelectionResult,
+  YangZExecutionAttempt,
+  YangZExecutionContext,
+  YangZExecutor,
+  YangZExecuteResult,
+  YangZRouterOptions,
+  YangZExecuteOverrides,
+  YangZRouter,
+} from './yangz.js';
+
 export type {
   GravityDomain,
   HealthState,
@@ -113,6 +182,10 @@ export type {
   GravityExecutor,
   ExecuteWithFallbackResult,
   RouteOptions,
+  GravityScoreAndRouteOptions,
+  GravityScoreAndRouteResult,
+  GravityScoreAndExecuteOptions,
+  GravityScoreAndExecuteResult,
   GravityEngineOptions,
   GravityEngine,
 } from './types.js';
