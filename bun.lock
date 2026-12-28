@@ -151,6 +151,9 @@
     },
     "packages/gravity": {
       "name": "@kloks/gravity",
+      "dependencies": {
+        "zod": "^3.24.1",
+      },
     },
     "packages/orchestrations": {
       "name": "@kloks/orchestrations",
