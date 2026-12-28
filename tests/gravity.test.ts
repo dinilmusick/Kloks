@@ -152,17 +152,24 @@ describe('@kloks/gravity', () => {
       expect(first.cacheHit).toBe(false);
       expect(fastCalls).toBe(1);
 
+      // Discovery does not cache errored snapshots; unregister failing source to verify TTL caching
+      registry.unregisterSource('source-failing');
+      const healthy = await registry.discover({ domain: GRAVITY_DOMAINS.COMPUTE });
+      expect(healthy.cacheHit).toBe(false);
+      expect(healthy.sourceErrors).toHaveLength(0);
+      expect(fastCalls).toBe(2);
+
       // Cached within TTL
       const cached = await registry.discover({ domain: GRAVITY_DOMAINS.COMPUTE });
       expect(cached.cacheHit).toBe(true);
       expect(cached.resources.length).toBe(3);
-      expect(fastCalls).toBe(1);
+      expect(fastCalls).toBe(2);
 
       // Expires after TTL
       nowMs += 6_000;
       const refreshed = await registry.discover({ domain: GRAVITY_DOMAINS.COMPUTE });
       expect(refreshed.cacheHit).toBe(false);
-      expect(fastCalls).toBe(2);
+      expect(fastCalls).toBe(3);
     });
   });
 
@@ -201,6 +208,7 @@ describe('@kloks/gravity', () => {
       );
       const result = evaluateHardExclusions(
         resource,
+        { domain: GRAVITY_DOMAINS.COMPUTE },
         [
           {
             source: 'request',
@@ -215,7 +223,6 @@ describe('@kloks/gravity', () => {
             },
           },
         ],
-        { domain: GRAVITY_DOMAINS.COMPUTE },
       );
       expect(result.excluded).toBe(true);
       expect(result.reasons[0]?.code).toBe(EXCLUSION_CODES.EXCLUDED_BY_RULE);
