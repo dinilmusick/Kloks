@@ -90,7 +90,7 @@ export interface KlevValidationResult {
 }
 
 /**
- * A candidate cleave position discovered on an entity by its adapter.
+ * A candidate cleave position discovered on an entity by its adapter or candidate provider.
  */
 export interface KlevCandidatePoint<TMeta = Record<string, unknown>> {
   position: number;
@@ -100,8 +100,29 @@ export interface KlevCandidatePoint<TMeta = Record<string, unknown>> {
 }
 
 /**
+ * Entity-specific synchronous cleave operation that cuts `[start, end)` from an entity
+ * into a discrete fragment (e.g. slicing a `Uint8Array` binary blob, partitioning a list,
+ * extracting an audio/video segment, or slicing text/code).
+ */
+export type KlevCleaveOperation<TEntity, TFragment = TEntity> = (
+  entity: TEntity,
+  start: number,
+  end: number,
+) => TFragment;
+
+/**
+ * Entity-specific async cleave operation for I/O-, stream-, or transcoder-backed entities
+ * (e.g. ffmpeg MP3/MP4 cutting, WebCodecs frame extraction, remote byte-range reads).
+ */
+export type KlevAsyncCleaveOperation<TEntity, TFragment = TEntity> = (
+  entity: TEntity,
+  start: number,
+  end: number,
+) => TFragment | Promise<TFragment>;
+
+/**
  * Context passed to a cleave point selector rule when evaluating whether a candidate position
- * is a safe semantic cut point.
+ * is a safe semantic or structural cut point.
  */
 export interface KlevCleaveRuleContext<TEntity, TMeta = Record<string, unknown>> {
   entity: TEntity;
@@ -126,6 +147,16 @@ export interface KlevCleavePointRule<TEntity, TMeta = Record<string, unknown>> {
 }
 
 /**
+ * Async-capable cleave point selector rule for `engine.cleaveAsync(...)`.
+ */
+export interface KlevAsyncCleavePointRule<TEntity, TMeta = Record<string, unknown>> {
+  id: string;
+  description?: string;
+  priority?: number;
+  test: (context: KlevCleaveRuleContext<TEntity, TMeta>) => boolean | Promise<boolean>;
+}
+
+/**
  * Entity-specific measurement function for a selector parameter over range `[start, end)`.
  */
 export type KlevMetricMeasurer<TEntity> = (
@@ -133,6 +164,22 @@ export type KlevMetricMeasurer<TEntity> = (
   start: number,
   end: number,
 ) => number;
+
+/**
+ * Async-capable measurement function for `engine.cleaveAsync(...)`.
+ */
+export type KlevAsyncMetricMeasurer<TEntity> = (
+  entity: TEntity,
+  start: number,
+  end: number,
+) => number | Promise<number>;
+
+/**
+ * Async-capable candidate point provider for `engine.cleaveAsync(...)`.
+ */
+export type KlevAsyncCandidatePointsProvider<TEntity, TMeta = Record<string, unknown>> = (
+  entity: TEntity,
+) => readonly KlevCandidatePoint<TMeta>[] | Promise<readonly KlevCandidatePoint<TMeta>[]>;
 
 /**
  * Adapter defining how a specific entity type is measured, inspected for candidate cleave points,
@@ -145,7 +192,7 @@ export interface KlevAdapter<
 > {
   id: string;
   getLength: (entity: TEntity) => number;
-  cleave: (entity: TEntity, start: number, end: number) => TFragment;
+  cleave: KlevCleaveOperation<TEntity, TFragment>;
   getCandidatePoints: (entity: TEntity) => readonly KlevCandidatePoint<TMeta>[];
   measurers: Readonly<Record<string, KlevMetricMeasurer<TEntity>>>;
   defaultRules?: readonly KlevCleavePointRule<TEntity, TMeta>[];
@@ -224,7 +271,7 @@ export interface KlevFragment<TFragment, TMeta = Record<string, unknown>> {
 }
 
 /**
- * Result returned by `klevEngine.cleave(...)`.
+ * Result returned by `klevEngine.cleave(...)` and `klevEngine.cleaveAsync(...)`.
  */
 export interface KlevResult<TFragment, TMeta = Record<string, unknown>> {
   mode: KlevMode;
@@ -236,26 +283,100 @@ export interface KlevResult<TFragment, TMeta = Record<string, unknown>> {
 }
 
 /**
- * Options passed to `createKlevEngine`.
+ * Adapter-backed options for `createKlevEngine`.
+ * Supports optionally overriding the adapter's `cleave` function directly.
  */
-export interface KlevEngineOptions<
+export interface KlevAdapterEngineOptions<
   TEntity,
   TFragment = TEntity,
   TMeta = Record<string, unknown>,
 > {
   adapter: KlevAdapter<TEntity, TFragment, TMeta>;
+  cleave?: KlevCleaveOperation<TEntity, TFragment>;
   cleavePointRules?: readonly KlevCleavePointRule<TEntity, TMeta>[];
   transitions?: readonly KlevProceduralTransition<TEntity, TMeta>[];
   extraMeasurers?: Readonly<Record<string, KlevMetricMeasurer<TEntity>>>;
 }
 
 /**
- * Per-call overrides for `klevEngine.cleave(entity, config, options?)`.
+ * Direct entity-agnostic options for `createKlevEngine` — pass your own entity-specific
+ * `cleave` function, `getLength`, and `measurers` directly without wrapping an adapter.
  */
-export interface KlevRunOptions<TEntity, TMeta = Record<string, unknown>> {
+export interface KlevDirectEngineOptions<
+  TEntity,
+  TFragment = TEntity,
+  TMeta = Record<string, unknown>,
+> {
+  adapter?: undefined;
+  /**
+   * Optional identifier for this entity type (defaults to `'klev:custom'`).
+   */
+  entityType?: string;
+  /**
+   * Returns the total addressable span of the entity (bytes, items, frames, characters, ticks, etc.).
+   */
+  getLength: (entity: TEntity) => number;
+  /**
+   * Entity-specific cleave operation that cuts `[start, end)` into a fragment.
+   */
+  cleave: KlevCleaveOperation<TEntity, TFragment>;
+  /**
+   * Selector parameter measurers for this entity type.
+   */
+  measurers: Readonly<Record<string, KlevMetricMeasurer<TEntity>>>;
+  /**
+   * Optional candidate cleave point discovery function. When omitted, Klev generates
+   * evenly-spaced default candidate positions across the entity span.
+   */
+  getCandidatePoints?: (entity: TEntity) => readonly KlevCandidatePoint<TMeta>[];
   cleavePointRules?: readonly KlevCleavePointRule<TEntity, TMeta>[];
   transitions?: readonly KlevProceduralTransition<TEntity, TMeta>[];
   extraMeasurers?: Readonly<Record<string, KlevMetricMeasurer<TEntity>>>;
+}
+
+/**
+ * Options passed to `createKlevEngine`.
+ * Accepts either a reusable `KlevAdapter` or a direct entity-specific `cleave` definition.
+ */
+export type KlevEngineOptions<
+  TEntity,
+  TFragment = TEntity,
+  TMeta = Record<string, unknown>,
+> =
+  | KlevAdapterEngineOptions<TEntity, TFragment, TMeta>
+  | KlevDirectEngineOptions<TEntity, TFragment, TMeta>;
+
+/**
+ * Per-call overrides for `klevEngine.cleave(entity, config, options?)`.
+ * Allows supplying or overriding the entity-specific `cleave` function per invocation.
+ */
+export interface KlevRunOptions<
+  TEntity,
+  TFragment = TEntity,
+  TMeta = Record<string, unknown>,
+> {
+  cleave?: KlevCleaveOperation<TEntity, TFragment>;
+  getCandidatePoints?: (entity: TEntity) => readonly KlevCandidatePoint<TMeta>[];
+  cleavePointRules?: readonly KlevCleavePointRule<TEntity, TMeta>[];
+  transitions?: readonly KlevProceduralTransition<TEntity, TMeta>[];
+  extraMeasurers?: Readonly<Record<string, KlevMetricMeasurer<TEntity>>>;
+}
+
+/**
+ * Per-call overrides for `klevEngine.cleaveAsync(entity, config, options?)`.
+ * Supports async `cleave` operations (e.g. ffmpeg/WebCodecs/stream cutters),
+ * async measurers, async candidate discovery, and async cleave point rules.
+ */
+export interface KlevAsyncRunOptions<
+  TEntity,
+  TFragment = TEntity,
+  TMeta = Record<string, unknown>,
+> {
+  cleave?: KlevAsyncCleaveOperation<TEntity, TFragment>;
+  getCandidatePoints?: KlevAsyncCandidatePointsProvider<TEntity, TMeta>;
+  cleavePointRules?: readonly KlevAsyncCleavePointRule<TEntity, TMeta>[];
+  transitions?: readonly KlevProceduralTransition<TEntity, TMeta>[];
+  extraMeasurers?: Readonly<Record<string, KlevAsyncMetricMeasurer<TEntity>>>;
 }
 
 /**
