@@ -1,0 +1,37 @@
+{
+  "$schema": "https://skipo.dev/schemas/kloks-manifest.v1.json",
+  "package": "@kloks/gravity",
+  "version": "1.0.0",
+  "contractVersion": "gravity.v1",
+  "exports": [
+    {
+      "id": "gravity-engine",
+      "name": "Gravity Routing Engine",
+      "version": "1.0.0",
+      "package": "@kloks/gravity",
+      "export": "createGravityEngine",
+      "domains": ["compute", "ai_inference", "intelligence", "hosting", "storage"]
+    },
+    {
+      "id": "gravity-discovery-registry",
+      "name": "Gravity Resource Discovery Registry",
+      "version": "1.0.0",
+      "package": "@kloks/gravity",
+      "export": "createResourceDiscoveryRegistry"
+    },
+    {
+      "id": "gravity-profile-registry",
+      "name": "Gravity Routing Profile Registry",
+      "version": "1.0.0",
+      "package": "@kloks/gravity",
+      "export": "createProfileRegistry"
+    },
+    {
+      "id": "gravity-health-tracker",
+      "name": "Gravity Health & Circuit Tracker",
+      "version": "1.0.0",
+      "package": "@kloks/gravity",
+      "export": "createHealthTracker"
+    }
+  ]
+}
