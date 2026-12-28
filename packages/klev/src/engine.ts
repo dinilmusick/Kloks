@@ -1,7 +1,7 @@
 import { runNonSymmetricAsync, runSymmetricAsync } from './engine-async.js';
 import {
   KlevConfigSchema,
-  type KlevAdapter,
+  KlevEngineOptionsSchema,
   type KlevAsyncCandidatePointsProvider,
   type KlevAsyncCleaveOperation,
   type KlevAsyncCleavePointRule,
@@ -32,7 +32,7 @@ export interface KlevEngine<
   TFragment = TEntity,
   TMeta = Record<string, unknown>,
 > {
-  readonly adapter: KlevAdapter<TEntity, TFragment, TMeta>;
+  readonly entityType: string;
   validateConfig(config: unknown): KlevValidationResult;
   cleave<TOut = TFragment>(
     entity: TEntity,
@@ -67,37 +67,6 @@ function generateDefaultCandidatePoints<TMeta>(
     points.push({ position: pos, tags: ['position'] });
   }
   return points;
-}
-
-function normalizeEngineAdapter<TEntity, TFragment, TMeta>(
-  engineOptions: KlevEngineOptions<TEntity, TFragment, TMeta>,
-): KlevAdapter<TEntity, TFragment, TMeta> {
-  if ('adapter' in engineOptions && engineOptions.adapter) {
-    const base = engineOptions.adapter;
-    if (!engineOptions.cleave) {
-      return base;
-    }
-    return {
-      ...base,
-      cleave: engineOptions.cleave,
-    };
-  }
-
-  const direct = engineOptions as Exclude<
-    KlevEngineOptions<TEntity, TFragment, TMeta>,
-    { adapter: KlevAdapter<TEntity, TFragment, TMeta> }
-  >;
-
-  return {
-    id: direct.entityType ?? 'klev:custom',
-    getLength: direct.getLength,
-    cleave: direct.cleave,
-    getCandidatePoints:
-      direct.getCandidatePoints ??
-      ((entity) => generateDefaultCandidatePoints<TMeta>(direct.getLength(entity))),
-    measurers: direct.measurers,
-    defaultRules: direct.cleavePointRules,
-  };
 }
 
 function sortRulesByPriority<TRule extends { priority?: number }>(
@@ -209,14 +178,11 @@ function findIdealSymmetricPosition<TEntity>(
 }
 
 /**
- * Creates a generalized Klev Engine instance.
+ * Creates a pure, entity-agnostic Klev Engine instance.
  *
- * Accepts either:
- * - A reusable `KlevAdapter` (e.g. `createBinaryKlevAdapter()`, `createListKlevAdapter()`,
- *   `createTextKlevAdapter()`, `createJavaScriptKlevAdapter()`), or
- * - A direct entity-agnostic definition (`{ getLength, cleave, measurers, getCandidatePoints?, cleavePointRules? }`)
- *   so any data type (binary blobs, MP3s, video files, big lists, streams, or custom structures)
- *   can supply its own entity-specific `cleave` function directly.
+ * The caller supplies the entity-specific `getLength`, `cleave` function, selector parameter
+ * `measurers`, and optional `getCandidatePoints`, `cleavePointRules`, and procedural `transitions`.
+ * Klev orchestrates Zod-validated symmetric, non-symmetric (`any` / `all`), and procedural cutting.
  */
 export function createKlevEngine<
   TEntity,
@@ -225,14 +191,21 @@ export function createKlevEngine<
 >(
   engineOptions: KlevEngineOptions<TEntity, TFragment, TMeta>,
 ): KlevEngine<TEntity, TFragment, TMeta> {
-  const adapter = normalizeEngineAdapter(engineOptions);
+  KlevEngineOptionsSchema.parse(engineOptions);
+  const entityType = engineOptions.entityType ?? 'custom';
+  const getLength = engineOptions.getLength;
+  const defaultCleave = engineOptions.cleave;
+  const defaultGetCandidatePoints =
+    engineOptions.getCandidatePoints ??
+    ((entity: TEntity) => generateDefaultCandidatePoints<TMeta>(getLength(entity)));
+  const baseMeasurers = engineOptions.measurers;
+  const baseRules = engineOptions.cleavePointRules ?? [];
 
   function resolveMeasurers(
     extra?: Readonly<Record<string, KlevMetricMeasurer<TEntity>>>,
   ): Record<string, KlevMetricMeasurer<TEntity>> {
     return {
-      ...adapter.measurers,
-      ...(engineOptions.extraMeasurers ?? {}),
+      ...baseMeasurers,
       ...(extra ?? {}),
     };
   }
@@ -241,8 +214,7 @@ export function createKlevEngine<
     extra?: Readonly<Record<string, KlevAsyncMetricMeasurer<TEntity>>>,
   ): Record<string, KlevAsyncMetricMeasurer<TEntity>> {
     return {
-      ...adapter.measurers,
-      ...(engineOptions.extraMeasurers ?? {}),
+      ...baseMeasurers,
       ...(extra ?? {}),
     };
   }
@@ -250,23 +222,13 @@ export function createKlevEngine<
   function resolveRules(
     explicit?: readonly KlevCleavePointRule<TEntity, TMeta>[],
   ): KlevCleavePointRule<TEntity, TMeta>[] {
-    const rules =
-      explicit ??
-      engineOptions.cleavePointRules ??
-      adapter.defaultRules ??
-      [];
-    return sortRulesByPriority(rules);
+    return sortRulesByPriority(explicit ?? baseRules);
   }
 
   function resolveAsyncRules(
     explicit?: readonly KlevAsyncCleavePointRule<TEntity, TMeta>[],
   ): KlevAsyncCleavePointRule<TEntity, TMeta>[] {
-    const rules =
-      explicit ??
-      engineOptions.cleavePointRules ??
-      adapter.defaultRules ??
-      [];
-    return sortRulesByPriority(rules);
+    return sortRulesByPriority(explicit ?? baseRules);
   }
 
   function resolveTransitions(
@@ -283,19 +245,19 @@ export function createKlevEngine<
     measurers: Record<string, KlevMetricMeasurer<TEntity>>,
     rules: KlevCleavePointRule<TEntity, TMeta>[],
   ): KlevResult<TOut, TMeta> {
-    const totalLength = adapter.getLength(entity);
+    const totalLength = getLength(entity);
     const metricName = config.selectorParam;
     const measurer = measurers[metricName];
     if (!measurer) {
       throw new Error(
-        `Klev Engine: unknown selector parameter metric "${metricName}" for adapter "${adapter.id}".`,
+        `Klev Engine: unknown selector parameter metric "${metricName}" for entity "${entityType}".`,
       );
     }
 
     if (totalLength <= 0) {
       return {
         mode: 'symmetric',
-        adapterId: adapter.id,
+        entityType,
         fragments: [],
         totalLength: 0,
         totalMeasurements: { [metricName]: 0 },
@@ -307,7 +269,7 @@ export function createKlevEngine<
     if (config.fragmentCount === 1) {
       return {
         mode: 'symmetric',
-        adapterId: adapter.id,
+        entityType,
         fragments: [
           {
             index: 0,
@@ -487,7 +449,7 @@ export function createKlevEngine<
 
     return {
       mode: 'symmetric',
-      adapterId: adapter.id,
+      entityType,
       fragments,
       totalLength,
       totalMeasurements: { [metricName]: totalMetric },
@@ -504,7 +466,7 @@ export function createKlevEngine<
     initialRules: KlevCleavePointRule<TEntity, TMeta>[],
     transitions: readonly KlevProceduralTransition<TEntity, TMeta>[],
   ): KlevResult<TOut, TMeta> {
-    const totalLength = adapter.getLength(entity);
+    const totalLength = getLength(entity);
     const allMetricNames = Array.from(
       new Set(config.selectorParams.map((p) => p.metric)),
     );
@@ -512,7 +474,7 @@ export function createKlevEngine<
     for (const metric of allMetricNames) {
       if (!measurers[metric]) {
         throw new Error(
-          `Klev Engine: unknown selector parameter metric "${metric}" for adapter "${adapter.id}".`,
+          `Klev Engine: unknown selector parameter metric "${metric}" for entity "${entityType}".`,
         );
       }
     }
@@ -520,7 +482,7 @@ export function createKlevEngine<
     if (totalLength <= 0) {
       return {
         mode: 'non_symmetric',
-        adapterId: adapter.id,
+        entityType,
         fragments: [],
         totalLength: 0,
         totalMeasurements: Object.fromEntries(allMetricNames.map((m) => [m, 0])),
@@ -730,7 +692,7 @@ export function createKlevEngine<
 
     return {
       mode: 'non_symmetric',
-      adapterId: adapter.id,
+      entityType,
       fragments,
       totalLength,
       totalMeasurements,
@@ -739,7 +701,7 @@ export function createKlevEngine<
   }
 
   return {
-    adapter,
+    entityType,
     validateConfig: validateKlevConfig,
     cleave<TOut = TFragment>(
       entity: TEntity,
@@ -749,9 +711,9 @@ export function createKlevEngine<
       const normalized = KlevConfigSchema.parse(config);
       const cleaveFn =
         runOptions?.cleave ??
-        (adapter.cleave as unknown as KlevCleaveOperation<TEntity, TOut>);
+        (defaultCleave as unknown as KlevCleaveOperation<TEntity, TOut>);
       const getCandidatesFn =
-        runOptions?.getCandidatePoints ?? adapter.getCandidatePoints;
+        runOptions?.getCandidatePoints ?? defaultGetCandidatePoints;
       const measurers = resolveMeasurers(runOptions?.extraMeasurers);
       const rules = resolveRules(runOptions?.cleavePointRules);
 
@@ -783,18 +745,18 @@ export function createKlevEngine<
       runOptions?: KlevAsyncRunOptions<TEntity, TOut, TMeta>,
     ): Promise<KlevResult<TOut, TMeta>> {
       const normalized = KlevConfigSchema.parse(config);
-      const totalLength = adapter.getLength(entity);
+      const totalLength = getLength(entity);
       const cleaveFn: KlevAsyncCleaveOperation<TEntity, TOut> =
         runOptions?.cleave ??
-        (adapter.cleave as unknown as KlevAsyncCleaveOperation<TEntity, TOut>);
+        (defaultCleave as unknown as KlevAsyncCleaveOperation<TEntity, TOut>);
       const getCandidatesFn: KlevAsyncCandidatePointsProvider<TEntity, TMeta> =
-        runOptions?.getCandidatePoints ?? adapter.getCandidatePoints;
+        runOptions?.getCandidatePoints ?? defaultGetCandidatePoints;
       const measurers = resolveAsyncMeasurers(runOptions?.extraMeasurers);
       const rules = resolveAsyncRules(runOptions?.cleavePointRules);
 
       if (normalized.mode === 'symmetric') {
         return runSymmetricAsync(
-          adapter.id,
+          entityType,
           totalLength,
           entity,
           normalized,
@@ -807,7 +769,7 @@ export function createKlevEngine<
 
       const transitions = resolveTransitions(runOptions?.transitions);
       return runNonSymmetricAsync(
-        adapter.id,
+        entityType,
         totalLength,
         entity,
         normalized,
