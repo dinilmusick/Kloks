@@ -32,6 +32,20 @@
       "version": "1.0.0",
       "package": "@kloks/gravity",
       "export": "createHealthTracker"
+    },
+    {
+      "id": "magni-scorer-engine",
+      "name": "Magni Scorer Engine",
+      "version": "1.0.0",
+      "package": "@kloks/gravity",
+      "export": "createMagniScorer"
+    },
+    {
+      "id": "yangz-router-engine",
+      "name": "YangZ Router Engine",
+      "version": "1.0.0",
+      "package": "@kloks/gravity",
+      "export": "createYangZRouter"
     }
   ]
 }
