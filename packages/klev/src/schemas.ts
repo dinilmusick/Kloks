@@ -81,6 +81,48 @@ export type KlevConfig = z.input<typeof KlevConfigSchema>;
 export type KlevNormalizedConfig = z.infer<typeof KlevConfigSchema>;
 
 /**
+ * Zod schema validating the runtime shape of a candidate cleave point.
+ */
+export const KlevCandidatePointSchema = z.object({
+  position: z.number().finite().nonnegative(),
+  tags: z.array(z.string()).readonly(),
+  label: z.string().optional(),
+  metadata: z.record(z.unknown()).optional(),
+});
+
+/**
+ * Zod schema validating the runtime structure of `createKlevEngine` options.
+ */
+export const KlevEngineOptionsSchema = z.object({
+  entityType: z.string().min(1).optional(),
+  getLength: z.function(),
+  cleave: z.function(),
+  measurers: z.record(z.string().min(1), z.function()),
+  getCandidatePoints: z.function().optional(),
+  cleavePointRules: z
+    .array(
+      z.object({
+        id: z.string().min(1),
+        description: z.string().optional(),
+        priority: z.number().finite().optional(),
+        test: z.function(),
+      }),
+    )
+    .optional(),
+  transitions: z
+    .array(
+      z.object({
+        id: z.string().min(1),
+        description: z.string().optional(),
+        once: z.boolean().optional(),
+        when: z.function(),
+        apply: z.function(),
+      }),
+    )
+    .optional(),
+});
+
+/**
  * Validation result returned by Klev schema validators.
  * Prefixed to avoid symbol collisions at the root Kloks export surface.
  */
@@ -90,7 +132,8 @@ export interface KlevValidationResult {
 }
 
 /**
- * A candidate cleave position discovered on an entity by its adapter or candidate provider.
+ * A candidate cleave position supplied by the user's `getCandidatePoints` function
+ * (or generated automatically across the entity span when omitted).
  */
 export interface KlevCandidatePoint<TMeta = Record<string, unknown>> {
   position: number;
@@ -100,9 +143,8 @@ export interface KlevCandidatePoint<TMeta = Record<string, unknown>> {
 }
 
 /**
- * Entity-specific synchronous cleave operation that cuts `[start, end)` from an entity
- * into a discrete fragment (e.g. slicing a `Uint8Array` binary blob, partitioning a list,
- * extracting an audio/video segment, or slicing text/code).
+ * User-supplied synchronous cleave operation that cuts `[start, end)` from an entity
+ * into a discrete fragment.
  */
 export type KlevCleaveOperation<TEntity, TFragment = TEntity> = (
   entity: TEntity,
@@ -111,8 +153,7 @@ export type KlevCleaveOperation<TEntity, TFragment = TEntity> = (
 ) => TFragment;
 
 /**
- * Entity-specific async cleave operation for I/O-, stream-, or transcoder-backed entities
- * (e.g. ffmpeg MP3/MP4 cutting, WebCodecs frame extraction, remote byte-range reads).
+ * User-supplied async cleave operation for I/O-, stream-, or external-tool-backed entities.
  */
 export type KlevAsyncCleaveOperation<TEntity, TFragment = TEntity> = (
   entity: TEntity,
@@ -122,7 +163,7 @@ export type KlevAsyncCleaveOperation<TEntity, TFragment = TEntity> = (
 
 /**
  * Context passed to a cleave point selector rule when evaluating whether a candidate position
- * is a safe semantic or structural cut point.
+ * is a safe cut point.
  */
 export interface KlevCleaveRuleContext<TEntity, TMeta = Record<string, unknown>> {
   entity: TEntity;
@@ -136,8 +177,9 @@ export interface KlevCleaveRuleContext<TEntity, TMeta = Record<string, unknown>>
 }
 
 /**
- * A cleave point selector rule that constrains where an actual cleave point may be placed
- * once a cleave zone begins (or when snapping symmetric boundaries) so the entity is never distorted.
+ * A user-supplied cleave point selector rule that constrains where an actual cleave point may
+ * be placed once a cleave zone begins (or when snapping symmetric boundaries) so the entity
+ * is never degraded or corrupted.
  */
 export interface KlevCleavePointRule<TEntity, TMeta = Record<string, unknown>> {
   id: string;
@@ -157,7 +199,7 @@ export interface KlevAsyncCleavePointRule<TEntity, TMeta = Record<string, unknow
 }
 
 /**
- * Entity-specific measurement function for a selector parameter over range `[start, end)`.
+ * User-supplied measurement function for a selector parameter over range `[start, end)`.
  */
 export type KlevMetricMeasurer<TEntity> = (
   entity: TEntity,
@@ -182,25 +224,8 @@ export type KlevAsyncCandidatePointsProvider<TEntity, TMeta = Record<string, unk
 ) => readonly KlevCandidatePoint<TMeta>[] | Promise<readonly KlevCandidatePoint<TMeta>[]>;
 
 /**
- * Adapter defining how a specific entity type is measured, inspected for candidate cleave points,
- * and cleaved into discrete fragments.
- */
-export interface KlevAdapter<
-  TEntity,
-  TFragment = TEntity,
-  TMeta = Record<string, unknown>,
-> {
-  id: string;
-  getLength: (entity: TEntity) => number;
-  cleave: KlevCleaveOperation<TEntity, TFragment>;
-  getCandidatePoints: (entity: TEntity) => readonly KlevCandidatePoint<TMeta>[];
-  measurers: Readonly<Record<string, KlevMetricMeasurer<TEntity>>>;
-  defaultRules?: readonly KlevCleavePointRule<TEntity, TMeta>[];
-}
-
-/**
  * Mutable procedural state carried across a `non_symmetric` cleaving run,
- * enabling dynamic submode/threshold/rule transitions.
+ * enabling dynamic submode, threshold, and rule transitions.
  */
 export interface KlevProceduralState<TEntity, TMeta = Record<string, unknown>> {
   submode: KlevMultiParamSubmode;
@@ -226,9 +251,8 @@ export interface KlevProceduralTransitionContext<
 }
 
 /**
- * Procedural cutting transition rule: when `when(ctx)` returns true (e.g. a selector parameter
- * crosses a threshold or a fragment milestone is reached), `apply(ctx)` mutates the active
- * submode, selector parameters, cleave point rules, or metadata.
+ * Procedural cutting transition rule: when `when(ctx)` returns true, `apply(ctx)` updates
+ * the active submode, selector parameters, cleave point rules, or metadata.
  */
 export interface KlevProceduralTransition<
   TEntity,
@@ -275,7 +299,7 @@ export interface KlevFragment<TFragment, TMeta = Record<string, unknown>> {
  */
 export interface KlevResult<TFragment, TMeta = Record<string, unknown>> {
   mode: KlevMode;
-  adapterId: string;
+  entityType: string;
   fragments: KlevFragment<TFragment, TMeta>[];
   totalLength: number;
   totalMeasurements: Record<string, number>;
@@ -283,33 +307,17 @@ export interface KlevResult<TFragment, TMeta = Record<string, unknown>> {
 }
 
 /**
- * Adapter-backed options for `createKlevEngine`.
- * Supports optionally overriding the adapter's `cleave` function directly.
+ * Entity-agnostic options passed to `createKlevEngine`.
+ * The caller supplies the entity-specific `getLength`, `cleave` function, `measurers`,
+ * optional `getCandidatePoints`, `cleavePointRules`, and procedural `transitions`.
  */
-export interface KlevAdapterEngineOptions<
+export interface KlevEngineOptions<
   TEntity,
   TFragment = TEntity,
   TMeta = Record<string, unknown>,
 > {
-  adapter: KlevAdapter<TEntity, TFragment, TMeta>;
-  cleave?: KlevCleaveOperation<TEntity, TFragment>;
-  cleavePointRules?: readonly KlevCleavePointRule<TEntity, TMeta>[];
-  transitions?: readonly KlevProceduralTransition<TEntity, TMeta>[];
-  extraMeasurers?: Readonly<Record<string, KlevMetricMeasurer<TEntity>>>;
-}
-
-/**
- * Direct entity-agnostic options for `createKlevEngine` — pass your own entity-specific
- * `cleave` function, `getLength`, and `measurers` directly without wrapping an adapter.
- */
-export interface KlevDirectEngineOptions<
-  TEntity,
-  TFragment = TEntity,
-  TMeta = Record<string, unknown>,
-> {
-  adapter?: undefined;
   /**
-   * Optional identifier for this entity type (defaults to `'klev:custom'`).
+   * Optional label identifying the entity domain (defaults to `'custom'`).
    */
   entityType?: string;
   /**
@@ -317,11 +325,11 @@ export interface KlevDirectEngineOptions<
    */
   getLength: (entity: TEntity) => number;
   /**
-   * Entity-specific cleave operation that cuts `[start, end)` into a fragment.
+   * User-supplied entity-specific cleave operation that cuts `[start, end)` into a fragment.
    */
   cleave: KlevCleaveOperation<TEntity, TFragment>;
   /**
-   * Selector parameter measurers for this entity type.
+   * User-supplied selector parameter measurers over range `[start, end)`.
    */
   measurers: Readonly<Record<string, KlevMetricMeasurer<TEntity>>>;
   /**
@@ -331,24 +339,10 @@ export interface KlevDirectEngineOptions<
   getCandidatePoints?: (entity: TEntity) => readonly KlevCandidatePoint<TMeta>[];
   cleavePointRules?: readonly KlevCleavePointRule<TEntity, TMeta>[];
   transitions?: readonly KlevProceduralTransition<TEntity, TMeta>[];
-  extraMeasurers?: Readonly<Record<string, KlevMetricMeasurer<TEntity>>>;
 }
 
 /**
- * Options passed to `createKlevEngine`.
- * Accepts either a reusable `KlevAdapter` or a direct entity-specific `cleave` definition.
- */
-export type KlevEngineOptions<
-  TEntity,
-  TFragment = TEntity,
-  TMeta = Record<string, unknown>,
-> =
-  | KlevAdapterEngineOptions<TEntity, TFragment, TMeta>
-  | KlevDirectEngineOptions<TEntity, TFragment, TMeta>;
-
-/**
  * Per-call overrides for `klevEngine.cleave(entity, config, options?)`.
- * Allows supplying or overriding the entity-specific `cleave` function per invocation.
  */
 export interface KlevRunOptions<
   TEntity,
@@ -364,8 +358,6 @@ export interface KlevRunOptions<
 
 /**
  * Per-call overrides for `klevEngine.cleaveAsync(entity, config, options?)`.
- * Supports async `cleave` operations (e.g. ffmpeg/WebCodecs/stream cutters),
- * async measurers, async candidate discovery, and async cleave point rules.
  */
 export interface KlevAsyncRunOptions<
   TEntity,
@@ -384,6 +376,23 @@ export interface KlevAsyncRunOptions<
  */
 export function validateKlevConfig(config: unknown): KlevValidationResult {
   const parsed = KlevConfigSchema.safeParse(config);
+  if (parsed.success) {
+    return { valid: true, errors: [] };
+  }
+  return {
+    valid: false,
+    errors: parsed.error.issues.map((issue) => {
+      const path = issue.path.length > 0 ? `${issue.path.join('.')}: ` : '';
+      return `${path}${issue.message}`;
+    }),
+  };
+}
+
+/**
+ * Validates `createKlevEngine` options against `KlevEngineOptionsSchema`.
+ */
+export function validateKlevEngineOptions(options: unknown): KlevValidationResult {
+  const parsed = KlevEngineOptionsSchema.safeParse(options);
   if (parsed.success) {
     return { valid: true, errors: [] };
   }
