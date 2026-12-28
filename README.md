@@ -16,28 +16,26 @@ Kloks ships two foundational, runtime-neutral engines that solve the two most pr
 Gravity combines two cleanly separated, Zod-validated sub-engines behind `createGravityEngine()`:
 
 - **Magni Scorer Engine** (`createMagniScorer`): Evaluates structured objects against a typed `MagniDefinition` using `0..1` field `weight` multipliers (enum lookup maps, continuous `0..1` numeric ranges, and boolean scores) plus optional `epsilon` flooring or `softmax` normalization.
-- **YangZ Router Engine** (`createYangZRouter`): Receives only candidates that pass the Magni cutoff threshold (`gte`, `gt`, `lte`, `lt`), then selects and executes using `highest_score`, `lowest_score`, `probability_proportional`, `probability_inverse`, or `round_robin` (strictly across admitted candidates) with configurable fallback (`none`, `retry_exponential_decay`, `retry_next_ranked`, or `retry_reroute`).
+- **YangZ Router Engine** (`createYangZRouter`): Receives only candidates that pass the Magni cutoff threshold (`above` or `below`), then selects and executes using `highest_score`, `lowest_score`, `probability_proportional`, `probability_inverse`, or `round_robin` (strictly across admitted candidates) with configurable fallback (`none`, `retry_exponential_decay`, `retry_next_ranked`, or `retry_reroute`).
 
 ```ts
 import { createGravityEngine } from '@ultrst-armada/kloks/gravity';
 
 const gravity = createGravityEngine({
-  magni: {
-    definition: {
-      latency: { kind: 'number', weight: 0.7 },
-      healthy: { kind: 'boolean', weight: 1.0 },
-    },
-    normalization: { mode: 'softmax' },
+  magniDefinition: {
+    headroom: { type: 'number', weight: 0.7 },
+    healthy: { type: 'boolean', weight: 1.0 },
   },
-  cutoff: { threshold: 0.25, operator: 'gte' },
-  yangz: {
+  defaultCutoff: { mode: 'above', threshold: 0.5 },
+  yangzOptions: {
     mode: 'highest_score',
-    fallback: { strategy: 'retry_next_ranked', maxAttempts: 3 },
+    normalization: { strategy: 'softmax' },
+    fallback: { behaviour: 'retry_next_ranked', maxAttempts: 3 },
   },
 });
 
-const result = await gravity.scoreAndExecute(candidates, async (chosen) => {
-  return runJob(chosen.item);
+const result = await gravity.execute(candidates, async (chosen) => {
+  return runJob(chosen);
 });
 ```
 
