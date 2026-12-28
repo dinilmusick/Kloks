@@ -19,6 +19,8 @@ import {
   validateRouteRequest,
 } from './contract.js';
 import { createResourceDiscoveryRegistry } from './discovery.js';
+import { createMagniScorer, type MagniCandidateInput, type MagniScoredItem, type MagniScorer } from './magni.js';
+import { createYangZRouter, type YangZExecutor } from './yangz.js';
 import {
   createHealthTracker,
   evaluateBaseEligibility,
@@ -38,6 +40,10 @@ import type {
   GravityEngine,
   GravityEngineOptions,
   GravityExecutor,
+  GravityScoreAndExecuteOptions,
+  GravityScoreAndExecuteResult,
+  GravityScoreAndRouteOptions,
+  GravityScoreAndRouteResult,
   HealthPolicy,
   NormalizedResourceDescriptor,
   RouteDecision,
@@ -243,6 +249,21 @@ export function createGravityEngine(options: GravityEngineOptions = {}): Gravity
     });
   const globalHardExclusions = options.globalHardExclusions || null;
   const defaultFallbackPolicy = options.defaultFallbackPolicy || null;
+  const magni: MagniScorer | null =
+    options.magni ?? (options.magniDefinition ? createMagniScorer(options.magniDefinition) : null);
+  const yangz = options.yangz ?? createYangZRouter(options.yangzOptions);
+
+  function resolveMagniScorer(
+    scorer?: MagniScorer,
+    definition?: GravityScoreAndRouteOptions['definition'],
+  ): MagniScorer {
+    if (scorer) return scorer;
+    if (definition) return createMagniScorer(definition);
+    if (magni) return magni;
+    throw new Error(
+      'GravityEngine requires a Magni scorer or definition (configure magni/magniDefinition on createGravityEngine or pass scorer/definition).',
+    );
+  }
 
   function evaluateCandidate(
     resource: NormalizedResourceDescriptor,
@@ -716,12 +737,62 @@ export function createGravityEngine(options: GravityEngineOptions = {}): Gravity
     };
   }
 
+  function scoreAndRoute<TPayload = Record<string, unknown>>(
+    candidates: ReadonlyArray<MagniCandidateInput<TPayload>>,
+    scoreRouteOptions: GravityScoreAndRouteOptions = {},
+  ): GravityScoreAndRouteResult<TPayload> {
+    const activeScorer = resolveMagniScorer(
+      scoreRouteOptions.scorer,
+      scoreRouteOptions.definition,
+    );
+    const scoring = activeScorer.scoreMany(candidates, {
+      cutoff: scoreRouteOptions.cutoff ?? null,
+    });
+    const routing = yangz.select(scoring.admitted, scoreRouteOptions.routerOptions);
+    return {
+      scoring,
+      routing,
+      selected: routing.selected,
+    };
+  }
+
+  async function scoreAndExecute<TPayload = Record<string, unknown>, TResult = unknown>(
+    candidates: ReadonlyArray<MagniCandidateInput<TPayload>>,
+    executor: YangZExecutor<MagniScoredItem<TPayload>, TResult>,
+    scoreExecuteOptions: GravityScoreAndExecuteOptions<TPayload> = {},
+  ): Promise<GravityScoreAndExecuteResult<TPayload, TResult>> {
+    const activeScorer = resolveMagniScorer(
+      scoreExecuteOptions.scorer,
+      scoreExecuteOptions.definition,
+    );
+    const scoring = activeScorer.scoreMany(candidates, {
+      cutoff: scoreExecuteOptions.cutoff ?? null,
+    });
+    const execution = await yangz.execute(
+      scoring.admitted,
+      executor,
+      scoreExecuteOptions.routerOptions,
+    );
+    return {
+      scoring,
+      execution,
+      ok: execution.ok,
+      selected: execution.selected,
+      result: execution.result,
+      error: execution.error,
+    };
+  }
+
   return {
     contractVersion: GRAVITY_CONTRACT_VERSION,
     discovery,
     profiles,
     healthTracker,
+    magni,
+    yangz,
     route,
     executeWithFallback,
+    scoreAndRoute,
+    scoreAndExecute,
   };
 }
