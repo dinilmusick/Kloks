@@ -360,10 +360,15 @@
       "types": "./packages/backend/dist/auth/index.d.ts",
       "import": "./packages/backend/dist/auth/index.js",
       "default": "./packages/backend/dist/auth/index.js"
+    },
+    "./hydra": {
+      "types": "./packages/hydra/dist/index.d.ts",
+      "import": "./packages/hydra/dist/index.js",
+      "default": "./packages/hydra/dist/index.js"
     }
   },
   "scripts": {
-    "build": "bun --filter @kloks/gravity build && bun --filter @kloks/klev build && bun --filter @kloks/contracts build && bun --filter @kloks/functions build && bun --filter @kloks/wasm-runtime build && bun --filter @kloks/state-graph build && bun --filter @kloks/services build && bun --filter @kloks/audio-midi build && bun --filter @kloks/backend build && bun --filter @kloks/orchestrations build && bun --filter @kloks/client build && bun --filter @kloks/aiko build && bun --filter @ultrst-armada/kloks-semantic-runtime build && node scripts/normalize-package-declarations.mjs",
+    "build": "bun --filter @kloks/gravity build && bun --filter @kloks/klev build && bun --filter @kloks/hydra build && bun --filter @kloks/contracts build && bun --filter @kloks/functions build && bun --filter @kloks/wasm-runtime build && bun --filter @kloks/state-graph build && bun --filter @kloks/services build && bun --filter @kloks/audio-midi build && bun --filter @kloks/backend build && bun --filter @kloks/orchestrations build && bun --filter @kloks/client build && bun --filter @kloks/aiko build && bun --filter @ultrst-armada/kloks-semantic-runtime build && node scripts/normalize-package-declarations.mjs",
     "postbuild": "node scripts/normalize-package-declarations.mjs",
     "prepublishOnly": "npm run postbuild",
     "test": "vitest run && bun run verify:npm-trusted-publishing",
