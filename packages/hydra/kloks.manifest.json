@@ -1,0 +1,21 @@
+{
+  "$schema": "https://skipo.dev/schemas/kloks-manifest.v1.json",
+  "package": "@kloks/hydra",
+  "version": "1.0.0",
+  "exports": [
+    {
+      "id": "hydra-store",
+      "name": "Hydra Folder/Head/Shard Store",
+      "version": "1.0.0",
+      "package": "@kloks/hydra",
+      "export": "HydraStore"
+    },
+    {
+      "id": "hydra-diversification",
+      "name": "Hydra Diversification Advisor",
+      "version": "1.0.0",
+      "package": "@kloks/hydra",
+      "export": "DiversificationAdvisor"
+    }
+  ]
+}
