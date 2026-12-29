@@ -11,6 +11,7 @@
     "@kloks/state-graph",
     "@kloks/contracts",
     "@kloks/gravity",
-    "@kloks/klev"
+    "@kloks/klev",
+    "@kloks/hydra"
   ]
 }
