@@ -22,3 +22,4 @@ export const KLOKS_CANONICAL_CONTRACT = {
     validateConsumerSurfaceCompatibility(consumerSymbols ?? QWNSR_REQUIRED_SURFACE, KLOKS_PUBLIC_SURFACE),
 };
 export * from './uiAuthoringArtifactSchema.js';
+export * from './terraNeuraContracts.js';
