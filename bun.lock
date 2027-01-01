@@ -151,12 +151,18 @@
     },
     "packages/gravity": {
       "name": "@kloks/gravity",
+      "version": "1.0.0",
       "dependencies": {
         "zod": "^3.24.1",
       },
     },
+    "packages/hydra": {
+      "name": "@kloks/hydra",
+      "version": "1.0.0",
+    },
     "packages/klev": {
       "name": "@kloks/klev",
+      "version": "1.0.0",
       "dependencies": {
         "zod": "^3.24.1",
       },
@@ -342,6 +348,12 @@
     "@kloks/contracts": ["@kloks/contracts@workspace:packages/contracts"],
 
     "@kloks/functions": ["@kloks/functions@workspace:packages/functions"],
+
+    "@kloks/gravity": ["@kloks/gravity@workspace:packages/gravity"],
+
+    "@kloks/hydra": ["@kloks/hydra@workspace:packages/hydra"],
+
+    "@kloks/klev": ["@kloks/klev@workspace:packages/klev"],
 
     "@kloks/orchestrations": ["@kloks/orchestrations@workspace:packages/orchestrations"],
 
